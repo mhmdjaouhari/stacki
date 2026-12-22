@@ -1,23 +1,28 @@
 import { useCodeAccess, ManagedValue } from './CodeAccess';
-import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react';
 import { basicSetup, EditorView, minimalSetup } from 'codemirror';
 import type { MutableRefObject } from 'react';
-import type { LanguageSupport } from '@codemirror/language';
+import { LanguageSupport } from '@codemirror/language';
 import { assert } from '../../shared/core/assert';
-import { Annotation, EditorState, StateEffect, StateField, Transaction, type Extension } from '@codemirror/state';
+import { Annotation, EditorState, Prec, StateEffect, StateField, Transaction, type Extension } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import { css } from '@codemirror/lang-css';
 import { javascript } from '@codemirror/lang-javascript';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { html } from '@codemirror/lang-html';
-import { syntaxHighlighting, HighlightStyle, indentOnInput, LanguageDescription } from '@codemirror/language';
+import { syntaxHighlighting, HighlightStyle, indentOnInput, LanguageDescription, StreamLanguage } from '@codemirror/language';
 import { search } from '@codemirror/search';
 import { astroHighlight } from './astroHighlight';
 import { codeIndentExtensions } from './codeEditorIndent';
-import { codeSourceOffset, codeViewOffset, editCodeView, openCodeView, sourceCodeView, type CodeExtent, type CodeView } from './codeIndentView';
+import { codeSourceOffset, codeViewOffset, codeViewPlace, editCodeView, openCodeView, sourceCodeView, type CodeExtent, type CodeView } from './codeIndentView';
 import { codeLineClassifier } from './codeLineRoles';
 import { CODE_TOKEN_RULES } from './codeHighlight';
 import { codeStickyScroll } from './codeStickyScroll';
+import { revealCode, revealFlash } from './codeRevealFlash';
+import { tomlLanguage } from './tomlSyntax';
+import { yamlLanguage } from './yamlSyntax';
+import { robotsLanguage } from './robotsSyntax';
+import { lineChanges } from '../lib/lineDiff';
 
 // CodeMirror 6 wrapper themed to match the app. Controlled-ish: `value` in,
 // `onChange(text)` out; external value changes replace the doc only when
@@ -44,8 +49,8 @@ export const appTheme = EditorView.theme(
       lineHeight: '1.55',
     },
     '.cm-content': { caretColor: 'var(--accent)', padding: '8px 0' },
-    '.cm-line': { paddingRight: '16px' },
-    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' },
+    '.cm-line': { paddingRight: '16px' }, // physical: code is forced left to right
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' }, // physical: CodeMirror draws its caret as a left border
     '&.cm-focused': { outline: 'none' },
     // The same selection as the rest of the app. CodeMirror paints its own
     // layer rather than using ::selection, so it has to be told separately or
@@ -57,7 +62,7 @@ export const appTheme = EditorView.theme(
     },
     '.cm-activeLine': { backgroundColor: 'rgba(var(--fg-rgb, 255, 255, 255), 0.03)' },
     // Find results. Every hit gets a quiet blue wash; the one you're ON gets
-    // amber with an edge, so running through matches is a colour changing
+    // amber with an edge, so running through matches is a color changing
     // places rather than a list of identical highlights to count through.
     // In the theme (not the app stylesheet) because CodeMirror's own default
     // for these ships in a base theme, which only a theme reliably outranks.
@@ -68,7 +73,7 @@ export const appTheme = EditorView.theme(
     '.cm-searchMatch.cm-searchMatch-selected': {
       backgroundColor: 'rgba(255, 214, 10, 0.16)',
       // A ring rather than a heavier fill: CodeMirror also SELECTS the current
-      // match, and two washes over each other came out a muddy third colour.
+      // match, and two washes over each other came out a muddy third color.
       outline: '1px solid rgba(255, 214, 10, 0.9)',
       outlineOffset: '-1px',
     },
@@ -125,9 +130,17 @@ export interface CodeEditorProps {
   readonly stickyHeaders?: boolean | undefined;
   readonly onChange?: ((text: string, position: number) => void) | undefined;
   readonly revealLine?: number | undefined;
+  /** The last line of what is revealed (a setting written over several lines); `revealLine` alone when absent. */
+  readonly revealLineLast?: number | undefined;
+  /** The 1-based column on `revealLine` the cursor goes to (an import's specifier); its text's start when absent. */
+  readonly revealColumn?: number | undefined;
+  /** A new value reveals `revealLine` again, even when the line is unchanged: a second go-to to the same declaration. */
+  readonly revealSerial?: number | undefined;
   readonly activeRange?: CodeEditorRange | undefined;
   readonly componentRanges?: readonly CodeEditorComponentRange[] | undefined;
   readonly onPositionChange?: ((position: number) => void) | undefined;
+  /** The text selected in the editor, in source offsets with the source it is of, or undefined when none is. */
+  readonly onSelectionChange?: ((selection: CodeEditorSelection | undefined) => void) | undefined;
   readonly onOpenComponent?: ((name: string, id: string) => void) | undefined;
   /**
    * More CodeMirror extensions, read when the editor is made (as `language` is): a caller's own
@@ -140,6 +153,22 @@ export interface CodeEditorProps {
    * editor is made. Default `full`.
    */
   readonly chrome?: 'full' | 'minimal' | undefined;
+  /** Set while the editor is mounted, for a caller that replaces the whole source as an edit (Format). */
+  readonly handle?: MutableRefObject<CodeEditorHandle | undefined> | undefined;
+  /**
+   * Shift+Option+F (Shift+Alt+F), as in VS Code. A binding of the editor, so it acts only while this editor has the
+   * cursor; without it, the keys type what they type.
+   */
+  readonly onFormat?: (() => void) | undefined;
+}
+
+/** What a caller may ask of a mounted editor. */
+export interface CodeEditorHandle {
+  /**
+   * Turns the source into `next` as one edit the person can undo, changing only the lines that differ, so the caret and
+   * the scroll stay where they were on the lines that did not change. False when the editor already holds `next`.
+   */
+  readonly applyFormatted: (next: string) => boolean;
 }
 
 export type CodeEditorIndentation = CodeExtent | 'spaces';
@@ -147,6 +176,10 @@ export type CodeEditorIndentation = CodeExtent | 'spaces';
 export interface CodeEditorRange {
   readonly from: number;
   readonly to: number;
+}
+
+export interface CodeEditorSelection extends CodeEditorRange {
+  readonly source: string;
 }
 
 export interface CodeEditorComponentRange extends CodeEditorRange {
@@ -173,7 +206,7 @@ export default function CodeEditor(props: CodeEditorProps) {
   return useCodeAccess() ? <EditableCodeEditor {...props} /> : <ManagedValue />;
 }
 function EditableCodeEditor(props: CodeEditorProps) {
-  const { value, language, indentation, revealLine } = props;
+  const { value, language, indentation, revealLine, revealLineLast, revealColumn, revealSerial } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | undefined>(undefined);
   // These values change without replacing the editor, preserving history and selection.
@@ -221,21 +254,70 @@ function EditableCodeEditor(props: CodeEditorProps) {
     }
   }, [codeView]);
   useCodeDecorations(viewRef, activeRange, componentRanges);
+  useCodeEditorHandle(props.handle, { viewRef, codeViewRef, latest });
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !revealLine) {
-      return;
+      return undefined;
     }
     assert(Number.isSafeInteger(revealLine), 'CodeEditor: reveal line is a safe integer');
-    const shownLine = revealLine - (codeViewRef.current?.headLineCount ?? 0);
-    const line = view.state.doc.line(Math.max(1, Math.min(shownLine, view.state.doc.lines)));
-    view.dispatch({
-      selection: { anchor: line.from },
-      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+    assert(revealColumn === undefined || Number.isSafeInteger(revealColumn), 'CodeEditor: reveal column is a safe integer');
+    assert(revealLineLast === undefined || revealLineLast >= revealLine, 'CodeEditor: a revealed range ends on or after its first line');
+    // Source lines to the editor's own: the view may hide opening lines (codeIndentView.ts). The line is centred, the
+    // cursor put on the token and the lines banded briefly (codeRevealFlash.ts).
+    // A column is counted in the source too: where the view moves the line's text (a block's shared indent left out, an
+    // indent shown as tabs), the place is moved with it, so the cursor lands on the token the go-to names.
+    const codeView = codeViewRef.current;
+    const headLines = codeView?.headLineCount ?? 0;
+    const place = revealColumn === undefined || codeView === undefined ? undefined : codeViewPlace(codeView, revealLine, revealColumn);
+    const line = place?.line ?? revealLine - headLines;
+    return revealCode(view, {
+      line,
+      lineLast: revealLineLast === undefined ? undefined : Math.max(line, revealLineLast - headLines),
+      column: place?.column,
     });
-    view.focus();
-  }, [revealLine, language]);
+  }, [revealLine, revealLineLast, revealColumn, revealSerial, language]);
   return <div ref={hostRef} className="cm-host" />;
+}
+
+/**
+ * The editor's handle while it is mounted. The new source is shown through a fresh view of it and only the shown lines
+ * that differ are replaced, as an ordinary edit. That edit is mapped back to source in the indentation the file was
+ * opened with, so when the new source indents differently (a formatter changing 4 spaces to 2) the source the edit
+ * produced is put right to `next`'s exact bytes: what is written is always the text asked for.
+ */
+function useCodeEditorHandle(
+  handle: MutableRefObject<CodeEditorHandle | undefined> | undefined,
+  refs: {
+    readonly viewRef: MutableRefObject<EditorView | undefined>;
+    readonly codeViewRef: MutableRefObject<CodeView | undefined>;
+    readonly latest: MutableRefObject<CodeEditorProps>;
+  },
+): void {
+  useImperativeHandle(
+    handle,
+    (): CodeEditorHandle => ({
+      applyFormatted: (next) => {
+        const view = refs.viewRef.current;
+        assert(view !== undefined, 'CodeEditor: a handle is set only while the editor is mounted');
+        if (refs.codeViewRef.current?.source === next) {
+          return false;
+        }
+        const { language, indentation } = refs.latest.current;
+        const changes = lineChanges(view.state.doc.toString(), codeViewOf(next, language, indentation).text);
+        if (changes.length > 0) {
+          view.dispatch({ changes: [...changes], userEvent: 'input.format' });
+        }
+        // The update listener has advanced the view and told the caller; a different indentation is put right here.
+        const written = refs.codeViewRef.current?.source;
+        if (written !== next) {
+          refs.latest.current.onChange?.(next, codeSourceOffset(codeViewOf(next, language, indentation), view.state.selection.main.head));
+        }
+        return true;
+      },
+    }),
+    [refs],
+  );
 }
 
 /** The one change that turns `current` into `next`: the region between their
@@ -320,7 +402,8 @@ export function selectedCodeScrollTop(startTop: number, endBottom: number, viewp
   return Math.max(0, startTop - offset);
 }
 
-function codeViewOf(source: string, language: string | undefined, indentation: CodeEditorIndentation | undefined): CodeView {
+/** What an editor with these props shows for `source`: other text compared with the editor's goes through it too. */
+export function codeViewOf(source: string, language: string | undefined, indentation: CodeEditorIndentation | undefined): CodeView {
   if (indentation === 'spaces') {
     return sourceCodeView(source);
   }
@@ -363,8 +446,10 @@ function codeEditorCreate(parent: HTMLDivElement, language: string | undefined, 
         appTheme,
         language === 'astro' ? astroHighlight : appHighlight,
         codeDecorationField,
+        revealFlash(),
         latest.current.stickyHeaders === true ? codeStickyScroll() : [],
         codeEditorInteractions(refs),
+        formatKeymap(latest),
         latest.current.extensions ?? [],
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
@@ -375,6 +460,9 @@ function codeEditorCreate(parent: HTMLDivElement, language: string | undefined, 
               codeViewRef.current = next;
               latest.current.onChange?.(next.source, codeSourceOffset(next, update.state.selection.main.head));
             }
+          }
+          if (update.selectionSet || update.docChanged) {
+            reportSelection(update.state, refs);
           }
         }),
       ],
@@ -387,6 +475,58 @@ function codeEditorCreate(parent: HTMLDivElement, language: string | undefined, 
     }),
   });
   return view;
+}
+
+/**
+ * ⇧⌥F asks the caller to format. Above every other binding, so the Option character (Ï on a Mac) is never typed while a
+ * caller formats; read from the latest props, so a caller that stops formatting lets the keys through again. The key is
+ * read from its physical position (`event.code`) because a CodeMirror keymap never matches Option with a letter on a Mac:
+ * there Option types a character, so `Shift-Alt-f` would only ever see Ï.
+ */
+function formatKeymap(latest: MutableRefObject<CodeEditorProps>): Extension {
+  return Prec.highest(
+    EditorView.domEventHandlers({
+      keydown: (event) => {
+        const format = latest.current.onFormat;
+        if (format === undefined) {
+          return false;
+        }
+        if (isFormatKey(event)) {
+          event.preventDefault();
+          format();
+          return true;
+        }
+        return false;
+      },
+    }),
+  );
+}
+
+/** Shift+Option+F (Shift+Alt+F), and no other modifier, on the key where F sits. */
+function isFormatKey(event: KeyboardEvent): boolean {
+  if (event.code !== 'KeyF') {
+    return false;
+  }
+  if (event.ctrlKey) {
+    return false;
+  }
+  if (event.metaKey) {
+    return false;
+  }
+  if (event.shiftKey) {
+    return event.altKey;
+  }
+  return false;
+}
+
+function reportSelection(state: EditorState, refs: CodeEditorRefs): void {
+  const report = refs.latest.current.onSelectionChange;
+  const current = refs.codeViewRef.current;
+  if (report === undefined || current === undefined) {
+    return;
+  }
+  const { from, to } = state.selection.main;
+  report(from === to ? undefined : { from: codeSourceOffset(current, from), to: codeSourceOffset(current, to), source: current.source });
 }
 
 function codeEditorInteractions(refs: CodeEditorRefs) {
@@ -450,6 +590,18 @@ function codeEditorRangeWithin(range: CodeEditorRange | undefined, length: numbe
   return range;
 }
 
+// A file with no grammar in the app (YAML, .env, a log): one token per line and no color, rather than the JavaScript
+// grammar misreading it. Built from CodeMirror's own stream parser, so no dependency is added.
+const plainTextLanguage = StreamLanguage.define<undefined>({
+  name: 'plaintext',
+  startState: () => undefined,
+  token: (stream) => {
+    stream.skipToEnd();
+    // eslint-disable-next-line stacki/no-null -- CodeMirror's stream parser says "no style" with null.
+    return null;
+  },
+});
+
 export function codeEditorLanguage(language: string | undefined): LanguageSupport {
   if (language === 'astro' || language === 'html') {
     // HTML supplies structural editing while the official Astro TextMate
@@ -458,6 +610,18 @@ export function codeEditorLanguage(language: string | undefined): LanguageSuppor
   }
   if (language === 'css') {
     return css();
+  }
+  if (language === 'toml') {
+    return new LanguageSupport(tomlLanguage);
+  }
+  if (language === 'yaml') {
+    return new LanguageSupport(yamlLanguage);
+  }
+  if (language === 'robots') {
+    return new LanguageSupport(robotsLanguage);
+  }
+  if (language === 'plaintext') {
+    return new LanguageSupport(plainTextLanguage);
   }
   if (language === 'markdown') {
     // MDX is mostly prose: highlight headings and fences instead of parsing it all as JS.
@@ -468,7 +632,7 @@ export function codeEditorLanguage(language: string | undefined): LanguageSuppor
           name: 'css',
           extensions: ['css'],
           // Given, not loaded: a loaded fence language arrives a tick after the
-          // first paint, so its block would paint grey and then recolour.
+          // first paint, so its block would paint grey and then recolor.
           support: css(),
         }),
         LanguageDescription.of({

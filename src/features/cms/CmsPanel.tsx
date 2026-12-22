@@ -8,7 +8,7 @@ import { collectionHasContent, collectionOf } from './cmsSchema';
 import { createCmsCollection } from './cmsPanelBridge';
 import { cmsCache, keptCmsConnections, readCmsCatalog } from './cmsCatalog';
 import { assert } from '../../../shared/core/assert';
-import { ChevronRightIcon, CmsIcon, FileIcon, FolderDefaultIcon, GearIcon, PlusIcon } from '../../ui/Icons';
+import { ChevronRightIcon, CmsIcon, FolderDefaultIcon, GearIcon, PagePanelIcon, PlusIcon } from '../../ui/Icons';
 import { listCmsConnections } from '../../ipc/cmsConnectionsBridge';
 import type { CmsConnection } from '../../../shared/properties/cmsConnections';
 import { ASTRO_CONTENT_ID, ASTRO_CONTENT_SOURCE, type CmsSource } from '../../../shared/properties/astroContent';
@@ -18,6 +18,8 @@ import { RemoteCmsBrowser } from './RemoteCmsBrowser';
 import { prefetchConnection } from './remoteCmsCache';
 import { ConnectionLogo, type RemoteCmsSelection } from './remoteCmsShared';
 import { PanelHeader } from '../../ui/PanelHeader';
+import { FileTypeIcon } from '../../ui/ElementIcons';
+import type { RecordSourceUndo } from './sources/sourceUndo';
 
 interface CmsPanelProps {
   readonly project: { readonly path: string };
@@ -35,6 +37,37 @@ interface CmsPanelProps {
   /** Where a host without an app Settings window (Studio) adds a connection. */
   readonly onConnect?: (() => void) | undefined;
   readonly showToast: (message: string, kind: 'error') => void;
+  /**
+   * Opens a data file's settings (its variables, and adding one) in the main
+   * view, as a collection's gear opens its settings. A host that leaves it out
+   * (Studio, for now) shows no gear on file rows.
+   */
+  readonly onOpenFileSettings?: ((file: CmsFileSettingsTarget) => void) | undefined;
+  /** The person moved to another place in the list (a group, a CMS, back): open file settings close. */
+  readonly onNavigate?: (() => void) | undefined;
+  /** The app's undo history, for a CMS source added from the panel; a host that keeps none leaves it out. */
+  readonly onRecordUndo?: RecordSourceUndo | undefined;
+  /** Opens a project file in the code view (a content config written as code); absent where the host has none. */
+  readonly onOpenFile?: ((path: string) => void) | undefined;
+  /** A CMS the host found in the site's own files with no connection yet (Desktop: Sanity); absent where the host finds none. */
+  readonly detectedSource?: DetectedCmsSource | undefined;
+}
+
+/**
+ * A CMS the site already uses, shown before it is connected: its row among the connections, and what opens in
+ * the panel's place when the row is clicked. The host supplies both (Desktop's is sanitySite/SanitySiteSource.tsx),
+ * so a host without detection carries none of it. A saved connection of the same CMS wins: the row hides itself.
+ */
+export interface DetectedCmsSource {
+  readonly row: (input: { readonly projectPath: string; readonly connections: readonly CmsConnection[]; readonly onOpen: () => void }) => React.ReactNode;
+  /** `onConnected`: a connection was saved, so the panel reads its connections again and shows it. */
+  readonly browser: (input: { readonly projectPath: string; readonly onClose: () => void; readonly onConnected: () => void }) => React.ReactNode;
+}
+
+/** The data file whose settings open: `consts.ts`, `pages/about.astro`, under src/. */
+export interface CmsFileSettingsTarget {
+  readonly fileRel: string;
+  readonly label: string;
 }
 
 interface CollectionGroup {
@@ -65,8 +98,34 @@ export default function CmsPanel(props: CmsPanelProps) {
 }
 
 function ProjectCmsPanel(props: CmsPanelProps) {
-  const connections = useCmsConnections(props.project.path, props.refreshKey);
+  // A connection saved from the detected CMS's browser reads the list again, as a refresh from the app does.
+  const [connected, setConnected] = useState(0);
+  const connections = useCmsConnections(props.project.path, `${props.refreshKey}:${connected}`);
+  const [detectedOpen, setDetectedOpen] = useState(false);
   const [remote, setRemote] = useState<CmsSource | undefined>(props.selectedRemote?.connection);
+  // A selection made from outside the panel (a data picker's "Edit services in Content Collections") can name another
+  // source than the one shown: the list follows it in the same render, so the open collection is highlighted at once.
+  const [seen, setSeen] = useState(props.selectedRemote);
+  if (props.selectedRemote !== seen) {
+    setSeen(props.selectedRemote);
+    const asked = props.selectedRemote?.connection;
+    if (asked !== undefined) {
+      if (asked.id !== remote?.id) {
+        setRemote(asked);
+      }
+    }
+  }
+  const detected = props.detectedSource;
+  if (detected !== undefined && detectedOpen && remote === undefined) {
+    return detected.browser({
+      projectPath: props.project.path,
+      onClose: () => setDetectedOpen(false),
+      onConnected: () => {
+        setDetectedOpen(false);
+        setConnected((count) => count + 1);
+      },
+    });
+  }
   if (remote) {
     return (
       <RemoteCmsBrowser
@@ -75,23 +134,33 @@ function ProjectCmsPanel(props: CmsPanelProps) {
         selected={props.selectedRemote}
         onOpen={props.onSelectRemote ?? (() => undefined)}
         onClose={() => setRemote(undefined)}
+        onRecordUndo={props.onRecordUndo}
+        onOpenFile={props.onOpenFile}
       />
     );
   }
   // Moving to a connected CMS, or to the project's content collections, closes
   // whatever local collection was open beside it.
   const openRemote = (source: CmsSource) => {
+    props.onNavigate?.();
     props.onSelect(undefined);
     props.onSelectContent(undefined);
     setRemote(source);
   };
-  return <LocalCmsPanel {...props} connections={connections} onOpenRemote={openRemote} />;
+  const openDetected = () => {
+    props.onNavigate?.();
+    props.onSelect(undefined);
+    props.onSelectContent(undefined);
+    setDetectedOpen(true);
+  };
+  return <LocalCmsPanel {...props} connections={connections} onOpenRemote={openRemote} onOpenDetected={openDetected} />;
 }
 
 function LocalCmsPanel(
   props: CmsPanelProps & {
     readonly connections: readonly CmsConnection[];
     readonly onOpenRemote: (source: CmsSource) => void;
+    readonly onOpenDetected: () => void;
   },
 ) {
   const translate = useTranslate();
@@ -105,12 +174,16 @@ function LocalCmsPanel(
   useSelectedGroup(props.selectedRel, openKey, collections, setOpenKey);
   const open = openKey === undefined ? undefined : groups.find((group) => group.key === openKey);
   const create = useCreateCollection(props, setCreating, setOpenKey, refresh);
+  const onOpenFileSettings = props.onOpenFileSettings;
   return (
     <div className="panel-section grow">
       <CmsPanelHeader
         open={open}
         openKey={openKey}
-        onBack={() => closeGroup(props, setOpenKey)}
+        onBack={() => {
+          props.onNavigate?.();
+          closeGroup(props, setOpenKey);
+        }}
         onCreate={() => setCreating(true)}
         onConnect={props.onConnect}
       />
@@ -119,7 +192,24 @@ function LocalCmsPanel(
         {!open && (
           <>
             <ConnectionRows connections={props.connections} content={content} onOpen={props.onOpenRemote} />
-            <GroupList groups={groups} selectedRel={props.selectedRel} onOpen={(key) => openGroup(groups, key, { select: props.onSelect, open: setOpenKey })} />
+            {props.detectedSource?.row({ projectPath: props.project.path, connections: props.connections, onOpen: props.onOpenDetected })}
+            <GroupList
+              groups={groups}
+              selectedRel={props.selectedRel}
+              onOpen={(key) => {
+                props.onNavigate?.();
+                openGroup(groups, key, { select: props.onSelect, open: setOpenKey });
+              }}
+              onSettings={
+                onOpenFileSettings === undefined
+                  ? undefined
+                  : (group) => {
+                      // A file's key is its path under src/.
+                      assert(group.kind === 'file', 'CmsPanel: only a file has file settings');
+                      onOpenFileSettings({ fileRel: group.key, label: group.label });
+                    }
+              }
+            />
           </>
         )}
         {open && <JsonCollectionList collections={open.items} selected={props.selectedRel} onSelect={props.onSelect} onOpenSettings={props.onOpenSettings} />}
@@ -417,11 +507,11 @@ function CmsPanelHeader({
       back={open ? { label: translate('cms.panel.back'), onBack } : undefined}
       actions={
         connect ? (
-          <button className="ghost" title={translate('cms.panel.connect')} onClick={connect}>
+          <button className="ghost" data-tooltip={translate('cms.panel.connect')} aria-label={translate('cms.panel.connect')} onClick={connect}>
             <PlusIcon size={14} />
           </button>
         ) : (
-          <button className="ghost" title={translate('cms.panel.newCollection')} onClick={onCreate}>
+          <button className="ghost" data-tooltip={translate('cms.panel.newCollection')} aria-label={translate('cms.panel.newCollection')} onClick={onCreate}>
             <PlusIcon size={14} />
           </button>
         )
@@ -461,10 +551,13 @@ function GroupList({
   groups,
   selectedRel,
   onOpen,
+  onSettings,
 }: {
   readonly groups: readonly CollectionGroup[];
   readonly selectedRel: string | undefined;
   readonly onOpen: (key: string) => void;
+  /** Opens a data file's settings; absent, file rows carry no gear. */
+  readonly onSettings: ((group: CollectionGroup) => void) | undefined;
 }) {
   return (
     <>
@@ -476,11 +569,23 @@ function GroupList({
           badge={group.badge}
           selected={group.items.some((item) => item.rel === selectedRel)}
           onClick={() => onOpen(group.key)}
-          icon={group.kind === 'file' ? <FileIcon size={14} /> : <FolderDefaultIcon size={14} />}
+          onSettings={group.kind === 'file' && onSettings !== undefined ? () => onSettings(group) : undefined}
+          icon={groupIcon(group)}
         />
       ))}
     </>
   );
+}
+
+// A page's data source wears the Pages icon (the rail's); any other file its type's, a folder its folder.
+function groupIcon(group: CollectionGroup): React.ReactNode {
+  if (group.kind === 'folder') {
+    return <FolderDefaultIcon size={14} />;
+  }
+  if (group.key.startsWith('pages/') && group.key.toLowerCase().endsWith('.astro')) {
+    return <PagePanelIcon size={14} />;
+  }
+  return <FileTypeIcon name={group.path} />;
 }
 
 function GroupRow({
@@ -489,6 +594,7 @@ function GroupRow({
   badge,
   selected,
   onClick,
+  onSettings,
   icon,
 }: {
   readonly label: string;
@@ -497,16 +603,35 @@ function GroupRow({
   /** Its collection is the one open: the row reads as the current place. */
   readonly selected?: boolean | undefined;
   readonly onClick: () => void;
+  /** A data file's gear, in the place and look of a collection's (JsonCollectionList). */
+  readonly onSettings?: (() => void) | undefined;
   readonly icon: React.ReactNode;
 }) {
   const translate = useTranslate();
   return (
-    <div className={`cms-collection ${selected ? 'on' : ''}`} onClick={onClick} title={title}>
+    <div className={`cms-collection ${selected ? 'on' : ''}`} onClick={onClick} data-tooltip={title}>
       {icon}
       <span className="cms-collection-name">{label}</span>
       {badge && <span className="badge">{badge === 'this page' ? translate('cms.panel.badgeThisPage') : translate('cms.panel.badgeOpen')}</span>}
-      <span className="cms-collection-chevron">
-        <ChevronRightIcon size={10} />
+      {/* On hover or focus a file's settings take the arrow's place, in a slot of fixed width. */}
+      <span className="cms-collection-end">
+        <span className="cms-collection-chevron">
+          <ChevronRightIcon size={10} />
+        </span>
+        {onSettings !== undefined && (
+          <button
+            type="button"
+            className="ghost cms-collection-settings"
+            data-tooltip={translate('cms.panel.fileSettings')}
+            aria-label={translate('cms.panel.fileSettings')}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSettings();
+            }}
+          >
+            <GearIcon size={13} />
+          </button>
+        )}
       </span>
     </div>
   );
@@ -532,26 +657,31 @@ function JsonCollectionList({
         broken: collection.error !== undefined,
       })}
       onClick={() => onSelect(collection.rel)}
-      title={`src/${collection.rel}`}
+      data-tooltip={`src/${collection.rel}`}
     >
       <CmsIcon size={14} />
       <span className="cms-collection-name">{collection.label}</span>
       <span className="cms-collection-count">{jsonItemCount(collection, translate)}</span>
-      <button
-        className="ghost row-action"
-        title={translate('cms.panel.collectionSettings')}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (collection.error === undefined) {
-            onOpenSettings(collection.rel);
-          }
-        }}
-        disabled={collection.error !== undefined}
-      >
-        <GearIcon size={13} />
-      </button>
-      <span className="cms-collection-chevron">
-        <ChevronRightIcon size={10} />
+      {/* On hover or focus the settings take the arrow's place, in a slot of fixed width. */}
+      <span className="cms-collection-end">
+        <span className="cms-collection-chevron">
+          <ChevronRightIcon size={10} />
+        </span>
+        <button
+          type="button"
+          className="ghost cms-collection-settings"
+          data-tooltip={translate('cms.panel.collectionSettings')}
+          aria-label={translate('cms.panel.collectionSettings')}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (collection.error === undefined) {
+              onOpenSettings(collection.rel);
+            }
+          }}
+          disabled={collection.error !== undefined}
+        >
+          <GearIcon size={13} />
+        </button>
       </span>
     </div>
   ));

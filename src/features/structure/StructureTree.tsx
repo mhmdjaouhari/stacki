@@ -1,11 +1,12 @@
 import { useTranslate } from '../../lib/i18n/useTranslate';
 import { TreeDragRow, TreeDropGap, TreeDragHandle } from '../../ui/TreeDragDrop';
-import React, { useEffect, useRef } from 'react';
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createNavigatorSelectionStore, NavigatorSelectionContext } from './navigatorSelection';
+import { assert } from '../../../shared/core/assert';
 import type { NavigatorNode, DropLocation, DropTarget } from './structureModel';
 import { allowDragEffect, clearDrag, setDrag } from '../../editor/dragState';
 import { hidesChildRows, noteText } from '../../editor/treeSelection';
 import { PseudoElementIcon, LayoutIcon, VariableTextSizeIcon } from '../../ui/Icons';
-import DataChip from '../../ui/DataChip';
 import { pureBindingPath } from '../../editor/bindingPath';
 import NodeStatus from './NodeStatus';
 import { defaultCollapsed, navigatorChildren, navigatorFamily, navigatorHost } from './structureModel';
@@ -18,6 +19,8 @@ import { assertPseudoLayerHost } from '../../../shared/page/pseudoElements';
 import { describeNode, truncate, type NodeDescription } from '../../ui/navigatorLabel';
 import type { Translator } from '../../../shared/properties/i18n/messageRef';
 import { highlightSegments } from '../../lib/searchText';
+import { templateCodeOf, templateCodeOwnerKind, templateCodeRowId } from '../../editor/templateCodeRow';
+import { TemplateCodeRow } from './TemplateCodeRow';
 
 export interface StructureTreeContext {
   readonly clientMode?: boolean;
@@ -33,6 +36,8 @@ export interface StructureTreeContext {
   readonly selectedPseudo?: PseudoKind | undefined;
   readonly onSelectPseudo?: (id: string, pseudo: PseudoKind) => void;
   readonly liveClassesById?: ReadonlyMap<string, readonly string[]>;
+  /** Labels that stand in for rows' own, by node id: the component canvas names its boxes by their captions. */
+  readonly rowLabels?: ReadonlyMap<string, string>;
   readonly currentLayoutName: string;
   /** The search's folded words: rows draw them marked in their label. Absent when nothing is searched. */
   readonly highlightWords?: readonly string[];
@@ -55,8 +60,17 @@ export interface StructureTreeContext {
   readonly onHoverPseudo?: (id: string, pseudo: PseudoKind) => void;
   readonly onOpenComponent?: (name: string, id: string) => void;
   readonly onOpenCode?: (id: string) => void;
+  /** Draws a Code row first inside each loop whose callback runs code before its markup (TemplateCodeRow.tsx). */
+  readonly templateCodeRows?: boolean;
   readonly toggleCollapse: (node: NavigatorNode) => void;
   readonly openContextMenu: (left: number, top: number, nodeId: string) => void;
+  /**
+   * What `isCollapsed` and `canEdit` answer from, given as data so a memoised row (sameRow) knows when their answers may
+   * have changed: the person's folds, the rows a canvas drag holds open, and the tree an edit root is checked against.
+   */
+  readonly collapsedFrom?: unknown;
+  readonly expandedFrom?: unknown;
+  readonly editableFrom?: unknown;
 }
 
 export type PseudoKind = 'before' | 'after';
@@ -73,7 +87,28 @@ interface NodeListProps extends StructureTreeContext {
   readonly depth: number;
 }
 
-export function NodeList({ nodes, parentId, depth, ...context }: NodeListProps) {
+export function NodeList(props: NodeListProps) {
+  // The tree's root list holds the selection store its rows read (navigatorSelection.ts); nested lists share it.
+  const store = useContext(NavigatorSelectionContext);
+  if (store === undefined) {
+    return <SelectionRoot {...props} />;
+  }
+  return <Rows {...props} />;
+}
+
+function SelectionRoot(props: NodeListProps) {
+  const { selectedId, selectedPseudo } = props;
+  const [store] = useState(() => createNavigatorSelectionStore({ selectedId, selectedPseudo }));
+  // Published before paint: the rows whose answer changed redraw in the same frame as the panel.
+  useLayoutEffect(() => store.set({ selectedId, selectedPseudo }), [store, selectedId, selectedPseudo]);
+  return (
+    <NavigatorSelectionContext.Provider value={store}>
+      <Rows {...props} />
+    </NavigatorSelectionContext.Provider>
+  );
+}
+
+function Rows({ nodes, parentId, depth, ...context }: NodeListProps) {
   const { noteFor, folded } = foldedNotes(nodes);
   return (
     <>
@@ -81,7 +116,7 @@ export function NodeList({ nodes, parentId, depth, ...context }: NodeListProps) 
         folded.has(index) ? undefined : (
           <React.Fragment key={node.id}>
             <Gap parentId={parentId} index={noteFor.has(index) ? index - 1 : index} depth={depth} {...context} />
-            <TreeNode node={node} note={noteFor.get(index)} depth={depth} {...context} />
+            <MemoTreeNode node={node} note={noteFor.get(index)} depth={depth} {...context} />
           </React.Fragment>
         ),
       )}
@@ -174,12 +209,63 @@ export function scrollRowIntoScroller(row: HTMLElement | undefined): void {
   }
 }
 
+// A row and its subtree render when their node changes or the data the rows draw from does, never for an edit
+// elsewhere in the page: the tree is immutable, so an edit gives new objects only to the edited node and its ancestors,
+// and one edit on a large page redraws a handful of rows instead of thousands (docs/perf/edit-latency.md, "Panel
+// redraws"). Functions are alike: the Navigator hands its rows trampolines (memoPanel.tsx useTrampolined) that always
+// act on the current page, and what the render-time ones answer from is in the data (collapsedFrom and the rest).
+const MemoTreeNode = React.memo(TreeNode, sameRow);
+
+// The selection is read by each row from the panel's store (navigatorSelection.ts), so it is no reason to redraw them all.
+const SELECTION_KEYS: ReadonlySet<string> = new Set(['selectedId', 'selectedPseudo']);
+
+function sameRow(previous: TreeNodeProps, next: TreeNodeProps): boolean {
+  const keys = Object.keys(next);
+  if (Object.keys(previous).length !== keys.length) {
+    return false;
+  }
+  for (const key of keys) {
+    if (SELECTION_KEYS.has(key)) {
+      continue;
+    }
+    const before: unknown = Reflect.get(previous, key);
+    const after: unknown = Reflect.get(next, key);
+    if (before === after) {
+      continue;
+    }
+    if (typeof before === 'function') {
+      if (typeof after === 'function') {
+        continue;
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
+type RowSelection = 'row' | 'before' | 'after' | 'code' | 'none';
+
+// What of this row is selected: the row, one of its pseudo-element rows, its Code row, or nothing. A row redraws when
+// this answer changes, whatever else is selected meanwhile.
+function useRowSelection(nodeId: string): RowSelection {
+  const store = useContext(NavigatorSelectionContext);
+  assert(store !== undefined, 'A Navigator row is drawn inside its panel’s selection store');
+  return useSyncExternalStore(store.subscribe, () => {
+    const { selectedId, selectedPseudo } = store.get();
+    if (selectedId === nodeId) {
+      return selectedPseudo ?? 'row';
+    }
+    return selectedId === templateCodeRowId(nodeId) ? 'code' : 'none';
+  });
+}
+
 function TreeNode(props: TreeNodeProps) {
   const translate = useTranslate();
   const { node, depth } = props;
   const context = treeContextFromRow(props);
   const rowRef = useRef<HTMLDivElement>(null);
-  const selected = props.selectedId === node.id;
+  const selection = useRowSelection(node.id);
+  const selected = selection === 'row' || selection === 'before' || selection === 'after';
   useEffect(() => {
     if (selected) {
       scrollRowIntoScroller(rowRef.current ?? undefined);
@@ -191,7 +277,9 @@ function TreeNode(props: TreeNodeProps) {
   // A ::before sits above an element's children and an ::after below them, as
   // the browser draws them: rows of their own, so an element with one opens.
   const pseudos = pseudoKindsOf(node, props.pseudoNodeIds);
-  const showChildren = listsChildren || pseudos.length > 0;
+  // The code a loop or a function runs before its markup is its first row, so it opens like a node with children.
+  const code = props.templateCodeRows === true ? templateCodeOf(node) : undefined;
+  const showChildren = listsChildren || pseudos.length > 0 || code !== undefined;
   const view = nodeView(props, { children, host, showChildren, selected }, translate);
   const pseudoRow = (pseudo: PseudoKind): React.ReactNode =>
     pseudos.includes(pseudo) ? (
@@ -199,22 +287,34 @@ function TreeNode(props: TreeNodeProps) {
         nodeId={node.id}
         pseudo={pseudo}
         depth={depth + 1}
-        selected={selected && props.selectedPseudo === pseudo}
+        selected={selection === pseudo}
         onHover={(id, kind) => props.onHoverPseudo?.(id, kind)}
         onLeave={() => props.onHoverNode?.(undefined)}
         onSelect={props.onSelectPseudo ?? ((id) => props.onSelect(id))}
       />
     ) : undefined;
-  const rowSelected = selected && props.selectedPseudo === undefined;
+  const rowSelected = selection === 'row';
   return (
     <>
       <TreeRow {...props} {...view} selected={rowSelected} rowRef={rowRef} />
       {showChildren && !view.collapsed && (
         // The selected row's subtree sits in a tinted block under the row, so the
-        // selection reads as one container. The tint follows the row's own colour.
+        // selection reads as one container. The tint follows the row's own color.
         <div className={subtreeClassName({ rowSelected, family: navigatorFamily(node, { componentRow: view.component }) })}>
           {/* The guide drops from the parent's chevron; CSS shows it while the pointer is over the tree. */}
-          <span className="structure-guide" aria-hidden="true" style={{ left: navigatorGuideLeft(depth) }} />
+          <span className="structure-guide" aria-hidden="true" style={{ insetInlineStart: navigatorGuideLeft(depth) }} />
+          {code !== undefined && (
+            <TemplateCodeRow
+              ownerId={node.id}
+              host={templateCodeOwnerKind(node)}
+              code={code}
+              depth={depth + 1}
+              indent={navigatorIndent(depth + 1)}
+              selected={selection === 'code'}
+              onSelect={props.onSelect}
+              onOpenCode={props.onOpenCode}
+            />
+          )}
           {pseudoRow('before')}
           {listsChildren && <NodeList {...context} nodes={children} parentId={host.id} depth={depth + 1} />}
           {pseudoRow('after')}
@@ -262,7 +362,7 @@ function PseudoRow(props: {
       data-pseudo-of={props.nodeId}
       data-pseudo={props.pseudo}
       data-depth={props.depth}
-      style={{ paddingLeft: navigatorIndent(props.depth) }}
+      style={{ paddingInlineStart: navigatorIndent(props.depth) }}
       onMouseEnter={() => props.onHover(props.nodeId, props.pseudo)}
       onMouseLeave={props.onLeave}
       onClick={(event) => {
@@ -292,6 +392,7 @@ function treeContextFromRow(props: TreeNodeProps): StructureTreeContext {
     selectedPseudo: props.selectedPseudo,
     ...(props.onSelectPseudo === undefined ? {} : { onSelectPseudo: props.onSelectPseudo }),
     ...(props.liveClassesById === undefined ? {} : { liveClassesById: props.liveClassesById }),
+    ...(props.rowLabels === undefined ? {} : { rowLabels: props.rowLabels }),
     currentLayoutName: props.currentLayoutName,
     ...(props.highlightWords === undefined ? {} : { highlightWords: props.highlightWords }),
     ...(props.searchSnippets === undefined ? {} : { searchSnippets: props.searchSnippets }),
@@ -309,8 +410,12 @@ function treeContextFromRow(props: TreeNodeProps): StructureTreeContext {
     ...(props.onHoverPseudo === undefined ? {} : { onHoverPseudo: props.onHoverPseudo }),
     ...(props.onOpenComponent === undefined ? {} : { onOpenComponent: props.onOpenComponent }),
     ...(props.onOpenCode === undefined ? {} : { onOpenCode: props.onOpenCode }),
+    ...(props.templateCodeRows === undefined ? {} : { templateCodeRows: props.templateCodeRows }),
     toggleCollapse: props.toggleCollapse,
     openContextMenu: props.openContextMenu,
+    collapsedFrom: props.collapsedFrom,
+    expandedFrom: props.expandedFrom,
+    editableFrom: props.editableFrom,
   };
 }
 
@@ -337,6 +442,10 @@ function nodeView(props: TreeNodeProps, shape: Pick<NodeView, 'children' | 'host
   const layout = node.id === 'layout';
   const component = node.kind === 'component' && !node.dynamicTag && !fragment;
   let description = describeNode(node, props.liveClassesById?.get(node.id), translate);
+  const ownLabel = props.rowLabels?.get(node.id);
+  if (ownLabel !== undefined) {
+    description = { ...description, label: ownLabel };
+  }
   let hint: string | undefined;
   if (layout) {
     const label = node.kind === 'component' || node.kind === 'element' ? node.name : '';
@@ -367,7 +476,7 @@ interface TreeRowProps extends TreeNodeProps, NodeView {
 function TreeRow(props: TreeRowProps) {
   const translate = useTranslate();
   const { node, description } = props;
-  // A pure `{a.b}` is a data binding: its row is the purple chip, not braces.
+  // A pure `{a.b}` is a data binding: its row reads as its plain path, no braces and no chip (text never wears a chip here).
   const bindingPath = node.kind === 'expr' ? pureBindingPath(node.value) : undefined;
   const handlers = treeRowHandlers(props);
   return (
@@ -375,12 +484,13 @@ function TreeRow(props: TreeRowProps) {
       ref={props.rowRef}
       data-node-id={node.id}
       aria-disabled={!props.canEdit(node.id)}
-      title={props.fragment ? fragmentTitle : undefined}
+      data-tooltip={props.fragment ? fragmentTitle : undefined}
       className={rowClassName(props)}
       data-depth={props.depth}
-      style={{ paddingLeft: navigatorIndent(props.depth) }}
+      style={{ paddingInlineStart: navigatorIndent(props.depth) }}
       dropBehavior={treeRowDropBehavior(props)}
       draggable={
+        props.rowLabels === undefined &&
         props.canEdit(node.id) &&
         node.id !== props.editRootId &&
         !(props.clientMode && node.id === 'layout') &&
@@ -401,7 +511,7 @@ function TreeRow(props: TreeRowProps) {
         {...(bindingPath === undefined ? {} : { bindingPath })}
       />
       {props.hint && (
-        <span className="prop-preview" title={translate('structure.row.imported', { file: `${props.hint}.astro` })}>
+        <span className="prop-preview" data-tooltip={translate('structure.row.imported', { file: `${props.hint}.astro` })}>
           {props.hint}
         </span>
       )}
@@ -419,7 +529,8 @@ function treeRowHandlers(props: TreeRowProps) {
   const { node } = props;
   return {
     onDragStart: (event: React.DragEvent<HTMLDivElement>): void => {
-      if (!props.canEdit(node.id) || node.id === props.editRootId || (props.clientMode && node.id === 'layout')) {
+      // A list of named rows (the component canvas's boxes) is generated, not a file: its rows never move.
+      if (props.rowLabels !== undefined || !props.canEdit(node.id) || node.id === props.editRootId || (props.clientMode && node.id === 'layout')) {
         event.preventDefault();
         return;
       }
@@ -521,16 +632,16 @@ function RowLabel({
 }) {
   const noteValue = note?.kind === 'comment' ? note.value : undefined;
   return (
-    <span className="label" title={title} style={node.kind === 'text' ? { fontWeight: 400, fontStyle: 'italic' } : {}}>
-      {bindingPath === undefined ? <MarkedLabel label={label} words={highlightWords} /> : <DataChip path={bindingPath} />}
+    <span className="label" data-tooltip={title} style={node.kind === 'text' ? { fontWeight: 400, fontStyle: 'italic' } : {}}>
+      <MarkedLabel label={bindingPath ?? label} words={highlightWords} />
       {snippet !== undefined && (
-        <span className="node-note" title={snippet}>
+        <span className="node-note" data-tooltip={snippet}>
           {' / '}
           <MarkedLabel label={snippet} words={highlightWords} />
         </span>
       )}
       {noteValue !== undefined && (
-        <span className="node-note" title={noteValue.trim()}>
+        <span className="node-note" data-tooltip={noteValue.trim()}>
           {' / '}
           <MarkedLabel label={truncate(noteText(noteValue).replace(/\s+/g, ' '), 44)} words={highlightWords} />
         </span>

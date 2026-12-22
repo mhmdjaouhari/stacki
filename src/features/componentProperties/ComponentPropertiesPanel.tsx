@@ -14,14 +14,19 @@ import type { EditorNode } from '../../editor/pageView';
 import { AttributesPropertyEditor, AttributesPropertyRow, type AttributesHost } from './PropertyAttributes';
 import { readAttributesProperty } from './attributesProperty';
 import { kindIcon } from './PropertyType';
-import { PropertyGrip, movePropertyItem } from './PropertyReorder';
+import { movePropertyItem } from './PropertyReorder';
+import ReorderGrip from '../../ui/ReorderGrip';
 import { PropertiesIcon } from './PropertiesIcon';
 import { PropertyEditor, withListSettingType } from './PropertyEditor';
+import { SlotEditingEditor, SlotEditingRows } from './PropertyEditingSettings';
 import { VariantConditionMark, conditionLines } from './PropertyVariants';
 import './componentProperties.css';
 
 type Selection =
-  { readonly kind: 'none' } | { readonly kind: 'property'; readonly originalName: string; readonly value: ComponentProperty } | { readonly kind: 'attributes' };
+  | { readonly kind: 'none' }
+  | { readonly kind: 'property'; readonly originalName: string; readonly value: ComponentProperty }
+  | { readonly kind: 'attributes' }
+  | { readonly kind: 'slot'; readonly slot: string };
 
 /** The panel's props: the component file, and the open page's elements for its attributes prop. */
 export type PropertiesPanelProps = ComponentPropertiesPanelProps &
@@ -96,7 +101,7 @@ function PropertyPanelContent({ data, busy, save, saveHost, host }: PropertyCont
         <button
           className="property-add"
           aria-label={translate('componentProps.panel.add')}
-          title={translate('componentProps.panel.add')}
+          data-tooltip={translate('componentProps.panel.add')}
           disabled={busy}
           onClick={() =>
             setSelection({
@@ -112,7 +117,13 @@ function PropertyPanelContent({ data, busy, save, saveHost, host }: PropertyCont
       <>
         {selection.kind === 'none' && (
           <>
-            <PropertyList data={data} busy={busy} onSelect={(value) => setSelection({ kind: 'property', originalName: value.name, value })} onChange={save} />
+            <PropertyList
+              data={data}
+              busy={busy}
+              onSelect={(value) => setSelection({ kind: 'property', originalName: value.name, value })}
+              onOpenSlot={(slot) => setSelection({ kind: 'slot', slot })}
+              onChange={save}
+            />
             <SharedPropertyGroups
               data={data}
               busy={busy}
@@ -122,6 +133,7 @@ function PropertyPanelContent({ data, busy, save, saveHost, host }: PropertyCont
             {attributes !== undefined && <AttributesPropertyRow attributes={attributes} busy={busy} onOpen={() => setSelection({ kind: 'attributes' })} />}
           </>
         )}
+        {selection.kind === 'slot' && <SlotEditingEditor slot={selection.slot} onClose={() => setSelection({ kind: 'none' })} />}
         {selection.kind === 'attributes' && attributes !== undefined && (
           <AttributesPropertyEditor
             attributes={attributes}
@@ -196,10 +208,12 @@ interface PropertyListProps {
   readonly data: ComponentProperties;
   readonly busy: boolean;
   readonly onSelect: (property: ComponentProperty) => void;
+  /** Opens a slot's settings; the slots' rows come first and are not reordered with the props. */
+  readonly onOpenSlot: (slot: string) => void;
   readonly onChange: (change: PropertyChange) => Promise<boolean>;
 }
 // The component's own props, in their order. A shared type's are listed under it (SharedPropertyGroups).
-function PropertyList({ data, busy, onSelect, onChange }: PropertyListProps) {
+function PropertyList({ data, busy, onSelect, onOpenSlot, onChange }: PropertyListProps) {
   const translate = useTranslate();
   const disabled = busy;
   const properties = useMemo(() => data.properties.filter((property) => property.shared === undefined), [data.properties]);
@@ -224,6 +238,7 @@ function PropertyList({ data, busy, onSelect, onChange }: PropertyListProps) {
   );
   return (
     <div className="property-list list-field">
+      <SlotEditingRows disabled={busy} onOpen={onOpenSlot} />
       {data.properties.length === 0 && <p className="property-help">{translate('componentProps.panel.empty')}</p>}
       {properties.map((property, index) => (
         <ListFieldRow
@@ -232,7 +247,7 @@ function PropertyList({ data, busy, onSelect, onChange }: PropertyListProps) {
           rowProps={reorder.rowProps(index)}
           triggerClassName="property-row-main"
           icon={kindIcon(withListSettingType(property, listProps))}
-          grip={<PropertyGrip label={property.name} index={index} count={properties.length} disabled={disabled} onMove={move} />}
+          grip={<ReorderGrip className="list-field-grip" label={property.name} index={index} count={properties.length} disabled={disabled} onMove={move} />}
           disabled={busy}
           // An inherited attribute (an override) has no local declaration to delete, as its settings form says.
           removeDisabled={busy || property.editing?.kind === 'override'}
@@ -248,7 +263,7 @@ function PropertyList({ data, busy, onSelect, onChange }: PropertyListProps) {
               {unused.has(property.name) && (
                 <span
                   className="property-unused"
-                  title={translate('componentProps.panel.unused')}
+                  data-tooltip={translate('componentProps.panel.unused')}
                   role="img"
                   aria-label={translate('componentProps.panel.unused')}
                 >
@@ -261,7 +276,7 @@ function PropertyList({ data, busy, onSelect, onChange }: PropertyListProps) {
           {property.name}
           {/* A controller with a fallback option may be left out: it reads as that option, so it is not required. */}
           {property.required && !hasFallback(data.variantGroups, property.name) && (
-            <span title={translate('componentProps.panel.required')} className="property-required">
+            <span data-tooltip={translate('componentProps.panel.required')} className="property-required">
               {' '}
               *
             </span>
@@ -302,7 +317,7 @@ function SharedPropertyGroups({
           <button
             type="button"
             className="property-shared-file"
-            title={translate('componentProps.panel.openFile', { path: group.path })}
+            data-tooltip={translate('componentProps.panel.openFile', { path: group.path })}
             onClick={() => onOpenFile(group.path)}
           >
             {group.path}
@@ -326,7 +341,7 @@ function SharedPropertyGroups({
           >
             {property.name}
             {property.required && (
-              <span title={translate('componentProps.panel.required')} className="property-required">
+              <span data-tooltip={translate('componentProps.panel.required')} className="property-required">
                 {' '}
                 *
               </span>

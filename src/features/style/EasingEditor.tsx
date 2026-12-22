@@ -78,14 +78,16 @@ const EDGE = 8;
 // gaps), and no wider: filling the panel made a dialog the size of the sheet it
 // was opened over.
 const IDEAL_WIDTH = 480;
-function framedStyle(frame: { left: number; width: number }): { left: number; width: number } {
+function framedStyle(frame: { left: number; width: number }): { left: number; width: number; maxWidth: number } {
   const room = (typeof window === 'undefined' ? 0 : window.innerWidth) || frame.width || IDEAL_WIDTH;
   const panel = frame.width || room;
   const width = Math.max(320, Math.min(IDEAL_WIDTH, panel - EDGE * 2, room - EDGE * 2));
   // Centred in the panel it belongs to, then kept inside the window.
   const centred = (frame.left || 0) + (panel - width) / 2;
   const left = Math.max(EDGE, Math.min(centred, room - width - EDGE));
-  return { left, width };
+  // `maxWidth` too: a sheet's stylesheet caps it at the Style panel's width, which a collapsed panel
+  // reports as 0px, and a framed sheet drew as a 2px hairline. The frame is the box that owns its width.
+  return { left, width, maxWidth: width };
 }
 
 const bezEq = (left: Bezier, right: Bezier) => left.every((coordinate, i) => Math.abs(coordinate - (right[i] ?? 0)) < 0.005);
@@ -412,7 +414,7 @@ function EasingHeader({ onClose }: { onClose: () => void }) {
 }
 
 // The value as text, editable: the same code field the variables sheet uses, so it is
-// coloured as you read it and a curve can be typed or pasted rather than only dragged.
+// colored as you read it and a curve can be typed or pasted rather than only dragged.
 // A value that is not a curve the editor can show (a steps(), a half-typed one) reverts
 // on commit — the curve above it is the source of truth.
 function EasingValueField({
@@ -481,7 +483,8 @@ function EasingPresets({ bezier, apply }: { bezier: Bezier; apply: (next: Bezier
                 key={preset.label}
                 type="button"
                 className={'embed-editor_ease-preset ' + (bezEq(preset.b, bezier) ? 'is-active' : '')}
-                title={group.heading === 'Default' ? preset.label : `${group.heading} ${preset.label}`}
+                data-tooltip={group.heading === 'Default' ? preset.label : `${group.heading} ${preset.label}`}
+                aria-label={group.heading === 'Default' ? preset.label : `${group.heading} ${preset.label}`}
                 onClick={() => apply(preset.b)}
               >
                 <MiniCurve b={preset.b} />

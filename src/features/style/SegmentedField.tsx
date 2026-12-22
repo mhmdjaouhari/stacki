@@ -9,6 +9,7 @@ import { useCustomFocus } from './model/fieldHooks';
 import { parseImportant, withImportant } from './model/styleDisplay';
 import VariableConnect from './VariableConnect';
 import KeywordConnect, { VariableMenuItem } from './KeywordConnect';
+import { commitInPlace } from './model/commitStyleInPlace';
 
 // A segmented button-list with a trailing dropdown arrow whose menu offers a
 // "Custom" escape hatch (writes `unset` and reveals a focused text field), and —
@@ -76,7 +77,7 @@ function CustomField({
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
-            event.currentTarget.blur();
+            commitInPlace(event.currentTarget);
           }
         }}
         disabled={busy}
@@ -101,16 +102,21 @@ type SegmentedFieldProps = {
   busy: boolean;
   onCommit: (value: string, important: boolean) => void;
   ariaLabel?: string;
+  /**
+   * What an unset bar highlights: the page's computed value (the panel, about the selected element),
+   * or only what is written (a code chip, whose declaration is no element's).
+   */
+  highlight?: 'computed' | 'authored';
 };
 
-export default function SegmentedField({ value, important, options, prop, fallback, busy, onCommit, ariaLabel }: SegmentedFieldProps) {
+export default function SegmentedField({ value, important, options, prop, fallback, busy, onCommit, ariaLabel, highlight = 'computed' }: SegmentedFieldProps) {
   const current = value.trim().toLowerCase();
   const supported = new Set(options.map((option) => option.value));
   // The bar represents a listed value with no !important; anything else is custom.
   const customMode = !((supported.has(current) || !current) && !important);
   const active = useHighlight(
     current,
-    prop,
+    highlight === 'computed' ? prop : '',
     options.map((option) => option.value),
     fallback,
   );
@@ -223,6 +229,7 @@ function SegmentButtons({ options, active, busy, onPick }: { options: readonly S
       role="radio"
       aria-checked={active === option.value}
       aria-label={option.ariaLabel ?? option.menuLabel}
+      data-tooltip={option.ariaLabel ?? option.menuLabel}
       className={`embed-editor_display-seg ${active === option.value ? 'is-selected' : ''}`}
       disabled={busy}
       onClick={() => onPick(option.value)}

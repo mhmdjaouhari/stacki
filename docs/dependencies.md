@@ -13,7 +13,11 @@ Each entry answers three questions: **Does** (what it does for Stacki), **Why no
 
 ### `@astrojs/compiler`
 
-**Does:** parses `.astro` files into the AST the page tree is built from (`electron/parse/astroParser.ts`).
+**Does:** prints an `.astro` file as TSX with a source map for the code editor's type checker
+(`electron/lib/codeIntel/`, in the code intelligence utility process only), and is the reference the
+tests hold Stacki's own readers to. Main never loads it: its 2 GiB WebAssembly heap runs out on pages
+of a few hundred kilobytes, so the property walks read pages through `electron/parse/astroTemplateTree.ts`,
+and a trap in the utility process is contained (`electron/lib/codeIntel/compilerTrap.ts`).
 **Why not the platform:** Astro's grammar (frontmatter, expressions, components) has no platform
 parser; this is the reference implementation. **Cost:** WASM payload; its AST shape is a contract we
 pin with round-trip tests.
@@ -49,7 +53,9 @@ parser in Node. **Cost:** small, dependency-free.
 ### `typescript`
 
 **Does:** at runtime, the compiler API reads component property types
-(`electron/property*.ts`); at build time, it compiles the project. **Why not the platform:** no
+(`electron/property*.ts`) and its language service answers the code editor's suggestions, hover and
+errors in a process of its own (`electron/lib/codeIntel/`; always this copy, never a project's, so
+opening a project runs none of its code); at build time, it compiles the project. **Why not the platform:** no
 TypeScript type-checker exists outside it. **Cost:** large install; required at runtime, so it
 stays in `dependencies`.
 
@@ -66,11 +72,35 @@ them at run time, so they are `devDependencies`: electron-builder copies only `d
 into the packaged app, and a copy there would be about 30 MB that nothing reads. A package
 the main process starts to import belongs back under Runtime.
 
-### `@codemirror/autocomplete`, `@codemirror/commands`, `@codemirror/lang-css`, `@codemirror/lang-html`, `@codemirror/lang-javascript`, `@codemirror/lang-markdown`, `@codemirror/language`, `@codemirror/search`, `@codemirror/state`, `@codemirror/view`, `codemirror`
+### `@codemirror/autocomplete`, `@codemirror/commands`, `@codemirror/lang-css`, `@codemirror/lang-html`, `@codemirror/lang-javascript`, `@codemirror/lang-markdown`, `@codemirror/language`, `@codemirror/lint`, `@codemirror/search`, `@codemirror/state`, `@codemirror/view`, `codemirror`
 
 **Does:** the code editor panels (source, CSS, frontmatter). **Why not the platform:** a
 `<textarea>` has no syntax model, incremental parsing, or transactions. **Cost:** the largest
-renderer dependency family; split per language so only what is used ships.
+renderer dependency family; split per language so only what is used ships. `@codemirror/lint` draws
+the code editor's error underlines and their tooltips; `codemirror`'s basic setup already ships it,
+so declaring it adds nothing to the app.
+
+### `@huggingface/transformers`
+
+**Does:** runs OpenAI's Whisper on this computer for composer dictation, in a Web Worker
+(`src/features/ai/voice/whisperWorker.ts`): audio features, tokenizer, the decoder loop, and ONNX
+inference through its `onnxruntime-web` dependency (MIT). Pinned exactly (4.3.2, Apache-2.0).
+**Why not the platform:** no browser or Electron API turns speech into text offline; Chromium's Web
+Speech API needs Google's online service, which Electron lacks (docs/voice-engine.md). **Cost:** a
+599 kB lazy chunk plus the 26.9 MB ONNX Runtime WebAssembly (6.7 MB gzipped), both fetched only when
+a dictation session starts; a one-time model download to the app data folder (568.5 MB for the default Best tier, 338.4 MB Balanced, 100.0 MB Fast); about one core
+for 2.5 s per decode. `npm install` also fetches `onnxruntime-node` (about 300 MB unpacked), which
+Stacki never loads or packages.
+
+### `onnxruntime-web`
+
+**Does:** runs Silero VAD, the neural voice detector that decides which audio Whisper may hear
+(`src/features/ai/voice/vadWorker.ts`), so dictation never writes words for silence, a fan or a
+keyboard. Pinned to the exact build `@huggingface/transformers` depends on (MIT), so npm installs
+one copy and the worker reuses the WebAssembly file Whisper already ships. **Why not the platform:**
+no browser API runs an ONNX model; Transformers.js does not expose its runtime's sessions and has no
+Silero pipeline. **Cost:** nothing new shipped beyond a small worker chunk; the 2.2 MB model is
+downloaded and verified with the Whisper model.
 
 ### `@sanity/icons`
 
@@ -265,6 +295,15 @@ version is a deliberate pin bump. Runs as Electron-as-Node, so no Node install i
 **`@agentclientprotocol/codex-acp` 2.6.0.** **Does:** the same for Codex, driving the person's own
 `codex` CLI (`CODEX_PATH`, signed in with `codex login`). **Why not the platform:** as above, for
 OpenAI's app server protocol. **Cost:** about 21 MB on disk; the bundled Codex binary is left out.
+
+**Gemini CLI, Antigravity CLI and OpenCode: no dependency.** All three speak ACP themselves
+(`gemini --acp`, `agy acp`, `opencode acp`), so Stacki starts the person's own CLI from their PATH and
+installs nothing (`electron/handlers/ai/agentRegistry.ts`, `native`). Why not pin a copy as for Claude and
+Codex: those pins are adapters that translate a CLI into ACP, and these need none; a Stacki-installed Gemini
+CLI (about 99 MB, Apache-2.0) or OpenCode would be a second copy the person never signed in to; and
+Antigravity CLI is a proprietary native binary whose terms allow driving it over ACP but not redistributing it.
+The panel's install button runs each vendor's own published package or installer on request
+(`agentSetup.ts`); OpenCode's is `@opencode/cli` from npm, into the person's own `~/.local`.
 
 `@agentclientprotocol/sdk` (the protocol's reference library) is not used at run time. Its
 `schema.json` was the reference for the hand-written parsers and the recorded fixtures in

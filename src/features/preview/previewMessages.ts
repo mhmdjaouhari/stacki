@@ -1,4 +1,5 @@
 import { parseDeepHoverNode, type DeepHoverNode } from '../../../shared/properties/deepOutline';
+import type { Ownership } from '../../../shared/properties/outlineOwnership';
 import { isReservedShortcut, type AppReservedShortcut } from '../../../shared/properties/appShortcuts';
 import { parseContextPoint, type ContextPoint } from './contextPosition';
 import { canvasClickBox, coordinateOf, type CanvasClickBox } from '../../ui/canvasClickSlot';
@@ -8,12 +9,14 @@ import { boolean, count, dictionary, digest, list, optional, pathText, record, t
 import type { Digest } from '../../../shared/core/brand';
 import { LIMITS } from '../../../shared/core/limits';
 import { ITERATION_LIMITS, type PreviewIteration } from '../../../shared/page/previewIteration';
+import { SECTION_FAILURE_MESSAGE, parseSectionFailures, type SectionFailure } from '../../../shared/page/sectionFailure';
 import { parseFrameRenderProblem, parsePreviewRender, type FrameRenderProblem, type PreviewRender } from '../../../shared/page/previewToken';
 import type { PseudoLayer } from '../../../shared/page/pseudoPath';
 import { ENGLISH_TRANSLATE } from '../../../shared/properties/i18n/englishTranslator';
 import type { Translator } from '../../lib/i18n/localeContext';
 import { GUIDE_LIMITS, parseGuideVariableName, type GuideMetrics } from './guideModel';
 import { parseCanvasDragMessage, type CanvasDragMessage } from './canvasDragMessages';
+import { isWrapShortcut, type WrapShortcut } from '../../editor/wrapShortcuts';
 
 export type PreviewMessage =
   | {
@@ -52,6 +55,8 @@ export type PreviewMessage =
       /** Where the pointer was and the box of the copy it hit, for an app capturing clicks; undefined from an older frame. */
       readonly x: number | undefined;
       readonly y: number | undefined;
+      /** When the press was made, on the frame's epoch clock; undefined from a frame that does not stamp it. */
+      readonly pressedAtMs: number | undefined;
       readonly box: CanvasClickBox | undefined;
       /** The editor's click query this answers (`avb:click-query`), or undefined for a click the person made. */
       readonly replay: number | undefined;
@@ -59,6 +64,8 @@ export type PreviewMessage =
       readonly boxes: readonly Box[] | undefined;
       /** The pass of each loop around the node the clicked copy is in; undefined from a page that marks none. */
       readonly iterations: readonly PreviewIteration[] | undefined;
+      /** The components drawn around the point inside the node, outermost first; absent when there are none. */
+      readonly components?: readonly PreviewComponentRoot[];
     } & LocatedEvent)
   | ({ readonly kind: 'open-node' } & LocatedEvent)
   /** A double click on an image: the marker paths it carries (its own node and each instance that drew it) and its bottom-left corner. */
@@ -81,6 +88,11 @@ export type PreviewMessage =
    * so no failed navigation says so. `message` is the overlay's own words, bounded, when it had any.
    */
   | { readonly kind: 'error-overlay'; readonly shown: boolean; readonly message: string | undefined }
+  /**
+   * The sections of the page that failed to render, each drawn as a placeholder (shared/page/sectionFailure.ts); none
+   * when the page is whole. Said when it changes (electron/preload/frameSectionFailures.ts).
+   */
+  | { readonly kind: 'section-failures'; readonly failures: readonly SectionFailure[] }
   | { readonly kind: 'query-result'; readonly input: unknown }
   /** What is under a point, for an app dragging an overlay item (src/ui/canvasPointQuery.ts parses it). */
   | { readonly kind: 'point-result'; readonly input: unknown }
@@ -110,6 +122,10 @@ export interface TextMarkBox extends Box {
   readonly kind: 'component' | 'text' | 'refused';
   /** The page path of the component instance the words belong to, when they are its slot or prop text. */
   readonly scope?: string;
+  /** Who wrote the element the words are outlined on (shared/properties/outlineOwnership.ts): the page, through a slot, or the component. */
+  readonly owner: Ownership;
+  /** The prop of `scope` the words print, when they are prop text: a pick shows that prop's field in Settings. */
+  readonly prop?: string;
 }
 
 /** Why the canvas patcher reloaded (electron/previewClient/morphClient.ts): past one of its
@@ -140,8 +156,14 @@ export function describePreviewReload(reason: PreviewReloadReason, translate: Tr
 export type ShortcutMessage =
   | { readonly name: 'insert' }
   | { readonly name: 'preview' }
+  /** The pull chord, ⌥⇧G. */
+  | { readonly name: 'pull' }
+  /** A rail panel chord, Option and the key `code` (src/app/railShortcuts.ts). */
+  | { readonly name: 'panel'; readonly code: string }
   | { readonly name: 'arrow'; readonly key: string }
   | { readonly name: 'key'; readonly key: string; readonly meta: boolean }
+  /** A wrap chord, ⌘⌥G or ⌘⌥A (src/editor/wrapShortcuts.ts), which the app replays as the platform's own press. */
+  | { readonly name: 'wrap'; readonly shortcut: WrapShortcut }
   /** A key in the app command range (shared/properties/appShortcuts.ts), which runs an app's command. */
   | { readonly name: 'appCommand'; readonly shortcut: AppReservedShortcut };
 
@@ -171,10 +193,20 @@ export function parseShortcutMessage(input: unknown): ShortcutMessage | undefine
         return { name: 'insert' };
       case 'preview':
         return { name: 'preview' };
+      case 'pull':
+        return { name: 'pull' };
+      case 'panel': {
+        const code = shortcutKey(value['code']);
+        return /^Key[A-Z]$/.test(code) ? { name: 'panel', code } : undefined;
+      }
       case 'arrow':
         return { name: 'arrow', key: shortcutKey(value['key']) };
       case 'key':
         return { name: 'key', key: shortcutKey(value['key']), meta: value['meta'] === true };
+      case 'wrap': {
+        const shortcut = shortcutKey(value['shortcut']);
+        return isWrapShortcut(shortcut) ? { name: 'wrap', shortcut } : undefined;
+      }
       case 'appCommand': {
         const shortcut = shortcutKey(value['shortcut']);
         return isReservedShortcut(shortcut) ? { name: 'appCommand', shortcut } : undefined;
@@ -245,10 +277,12 @@ function parseKnownMessage(value: Readonly<Record<string, unknown>>): PreviewMes
         pseudo: parseLocatedPseudo(value),
         x: coordinateOf(value['x']),
         y: coordinateOf(value['y']),
+        pressedAtMs: pressStamp(value['pressedAtMs']),
         box: canvasClickBox(value['box']),
         replay: optional(parseReplayId)(value['replay']),
         boxes: parseSentBoxes(value['boxes']),
         iterations: parseIterations(value['iterations']),
+        ...parseComponentRoots(value['components']),
       };
     case 'avb:context-node':
       return {
@@ -276,6 +310,10 @@ function parseKnownMessage(value: Readonly<Record<string, unknown>>): PreviewMes
       return { kind: 'preview-reload', reason: parseReloadReason(value['reason']) };
     case 'avb:error-overlay':
       return { kind: 'error-overlay', shown: boolean(value['shown']), message: optional(parseOverlayMessage)(value['message']) };
+    case SECTION_FAILURE_MESSAGE: {
+      const failures = parseSectionFailures(value['failures']);
+      return failures === undefined ? undefined : { kind: 'section-failures', failures };
+    }
     case 'avb:query-result':
       return { kind: 'query-result', input: value };
     case 'avb:point-result':
@@ -394,14 +432,9 @@ function parseReloadReason(input: unknown): PreviewReloadReason {
   return found;
 }
 
-// The marker paths an image carries: each a path the frame wrote, a bounded number of them (electron/preload/frameImage.ts).
-const IMAGE_PATHS_MAX = 128;
+// The marker paths an image carries: each a path the frame wrote (electron/preload/frameImage.ts).
 function parseImagePaths(input: unknown): readonly string[] {
-  const paths = list(pathText)(input);
-  if (paths.length > IMAGE_PATHS_MAX) {
-    throw new Error('Preview image: too many marker paths');
-  }
-  return paths;
+  return list(pathText)(input);
 }
 
 function parseLocatedMessage(value: Readonly<Record<string, unknown>>): LocatedEvent {
@@ -441,6 +474,37 @@ function parseSentBoxes(input: unknown): readonly Box[] | undefined {
   }
 }
 
+/** A component's root under a click: its marker path (`src/components/Heading.astro|0`) and copy on the page. */
+export interface PreviewComponentRoot {
+  readonly path: string;
+  readonly occurrence: number;
+}
+
+// They only name a component to offer opening, so a list that does not parse is dropped, never the click.
+function parseComponentRoots(input: unknown): { readonly components?: readonly PreviewComponentRoot[] } {
+  if (input === undefined) {
+    return {};
+  }
+  try {
+    return { components: list(parseComponentRoot)(input) };
+  } catch {
+    return {};
+  }
+}
+
+function parseComponentRoot(input: unknown): PreviewComponentRoot {
+  const value = record(input);
+  const path = value['path'];
+  const occurrence = value['occurrence'];
+  if (typeof path !== 'string' || path.length === 0 || path.length > LIMITS.attrCharsMax) {
+    throw new Error('Preview component: expected a path');
+  }
+  if (typeof occurrence !== 'number' || !Number.isSafeInteger(occurrence) || occurrence < 0) {
+    throw new Error('Preview component: expected a copy');
+  }
+  return { path, occurrence };
+}
+
 // The passes a click names: they only point the data picker at an item, so a list that does not
 // parse is dropped (the occurrence is the fallback), never the click.
 function parseIterations(input: unknown): readonly PreviewIteration[] | undefined {
@@ -475,7 +539,13 @@ function parseBox(input: unknown): Box {
   if (width < 0 || height < 0) {
     throw new Error('Preview rectangle: expected nonnegative size');
   }
-  return { x: finite(value['x']), y: finite(value['y']), w: width, h: height };
+  const box = { x: finite(value['x']), y: finite(value['y']), w: width, h: height };
+  return value['hidden'] === true ? { ...box, hidden: true } : box;
+}
+
+// The stamp only decides whether the press also closed a popup, so a bad one is dropped, never the click.
+function pressStamp(input: unknown): number | undefined {
+  return typeof input === 'number' && Number.isFinite(input) ? input : undefined;
 }
 
 function parseTextMarkBox(input: unknown): TextMarkBox {
@@ -484,7 +554,27 @@ function parseTextMarkBox(input: unknown): TextMarkBox {
   if (kind !== 'component' && kind !== 'text' && kind !== 'refused') {
     throw new Error('Text mark: expected component, text or refused');
   }
-  return { ...parseBox(value), label: pathText(value['label']), kind, ...(value['scope'] === undefined ? {} : { scope: pathText(value['scope']) }) };
+  const owner = value['owner'];
+  if (owner !== 'slot' && owner !== 'component') {
+    throw new Error('Text mark: expected an owner, slot or component');
+  }
+  return {
+    ...parseBox(value),
+    label: pathText(value['label']),
+    kind,
+    ...(value['scope'] === undefined ? {} : { scope: pathText(value['scope']) }),
+    owner,
+    ...(value['prop'] === undefined ? {} : { prop: propName(value['prop']) }),
+  };
+}
+
+// A prop's name as the frame read it off a catalog key: an identifier, bounded.
+const PROP_NAME = /^[A-Za-z_$][\w$-]{0,127}$/;
+function propName(input: unknown): string {
+  if (typeof input !== 'string' || !PROP_NAME.test(input)) {
+    throw new Error('Text mark: expected a prop name');
+  }
+  return input;
 }
 
 function parseSpacing(input: unknown): Spacing {

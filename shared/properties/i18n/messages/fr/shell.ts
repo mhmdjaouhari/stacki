@@ -10,11 +10,15 @@ export const messages = {
   'shell.apps.tooLargeToUndo': '{label} : trop volumineux pour être annulé',
   'shell.canvas.copyDetails': 'Copier les détails',
   'shell.canvas.errorShown': 'La page ne peut pas s’afficher : {message}',
+  'shell.canvas.openFailedFile': 'Ouvrir le fichier',
   'shell.canvas.otherPage':
     'Le canevas n’affiche pas {file} pour le moment. Il affiche peut-être une erreur, une redirection ou une autre page : les clics sélectionnent donc la page plutôt que ses éléments.',
   'shell.canvas.outOfStep': 'Le canevas n’a pas rattrapé vos fichiers à temps : ce clic n’a rien sélectionné. Rechargez le canevas pour le resynchroniser.',
   'shell.canvas.recovered': 'Corrigé : la page est de retour',
   'shell.canvas.reload': 'Recharger le canevas',
+  'shell.canvas.sectionFailed': '{name} n’a pas pu s’afficher et apparaît comme un espace réservé. Le reste de la page fonctionne toujours. Erreur : {message}',
+  'shell.canvas.sectionsFailed':
+    'Sections qui n’ont pas pu s’afficher : {count}. Elles apparaissent comme des espaces réservés, et le reste de la page fonctionne toujours. Première erreur, dans {name} : {message}',
   'shell.canvas.tooLarge':
     'Cette page est trop grande pour que le canevas la relie à ses fichiers : les clics ne peuvent pas sélectionner. Sélectionnez les éléments dans le Navigateur.',
   'shell.canvas.unmarked':
@@ -144,12 +148,13 @@ export const messages = {
   'shell.publish.commitMessage': 'Message de commit',
   'shell.publish.commitPlaceholder': 'Décrivez vos modifications',
   'shell.publish.commitTitle': 'Valider les modifications',
-  'shell.publish.preparing': 'Préparation de la publication…',
   'shell.refusal.classAdd': 'Stacki n’a pas pu ajouter la classe « {name} ». Vérifiez le nom de la classe et réessayez.',
   'shell.refusal.elementGone': 'L’élément n’existe plus',
   'shell.refusal.noElement': 'Aucun élément n’est sélectionné',
   'shell.refusal.notQueued': 'La modification n’a pas pu être mise en file d’attente',
   'shell.refusal.plainText': 'Le texte brut n’a pas de balise pour porter une classe. Faites un clic droit et utilisez d’abord Convertir en.',
+  'shell.codeWindow.closingTag':
+    'Supprimez {tag} pour enregistrer. Il ferme le bloc trop tôt, vos modifications ne seront donc pas enregistrées tant qu’il est là.',
   'shell.rejection.anchorAmbiguous': 'Le fichier a changé et plusieurs éléments correspondent désormais à celui que vous avez modifié.',
   'shell.rejection.anchorMoved': 'L’élément que vous avez modifié n’est plus à sa place.',
   'shell.rejection.couldntApply': 'Stacki n’a pas pu appliquer cette modification. {reason}',

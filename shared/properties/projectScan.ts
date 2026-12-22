@@ -7,6 +7,7 @@ import { parseComponentOrigin, type ComponentOrigin } from './componentSources';
 import { parseField, type PropField } from './propSchema';
 import { parseLengthUnit, type LengthUnit } from './lengthUnit';
 import { PACKAGE_MANAGERS, type PackageManager } from './packageManager';
+import { parsePageRendering, parseProjectRendering, type PageRendering, type ProjectRendering } from './pageRendering';
 
 export interface ScanPage {
   readonly path: string;
@@ -17,6 +18,10 @@ export interface ScanPage {
   readonly title?: string | undefined;
   /** Wrapper's literal title, used when a live page removes its own override. */
   readonly inheritedTitle?: string | undefined;
+  /** How the page is built (shared/page/pageRendering.ts). Absent from an older host: read as built once. */
+  readonly rendering?: PageRendering | undefined;
+  /** Written only for a page with `[name]` in its address: whether its code lists its addresses (getStaticPaths). */
+  readonly staticPaths?: boolean | undefined;
 }
 
 export interface RenderTag {
@@ -82,6 +87,16 @@ export interface ScanComponent {
   /** The component the template opens with (`Section` for `<Section>…`), when the root is one. */
   readonly rootComponent?: string | undefined;
   readonly hasRest?: boolean;
+  /** The template sets an element's HTML from a value (`set:html={…}`). Absent from an older host: read as false. */
+  readonly setHtml?: boolean;
+  /** Props the template sets as HTML (`set:html={prop}`), at most eight. Absent from an older host: none. */
+  readonly htmlProps?: readonly string[];
+  /**
+   * The `htmlProps` whose HTML some use writes where only inline content is valid (`<h1 set:html={title} />`;
+   * shared/page/htmlContentModel.ts), edited as one run of words with inline marks. Absent from an older host: none,
+   * so every prop keeps the full rich text editor.
+   */
+  readonly inlineHtmlProps?: readonly string[];
 }
 
 /** One file's share of a component's instance count (ScanComponent.uses). */
@@ -108,6 +123,8 @@ export interface ScanResult {
   readonly packageManager?: PackageManager;
   /** What the scan could not read or had to assume; absent from an older host, empty when nothing. */
   readonly warnings?: readonly ScanWarning[];
+  /** What astro.config says about how pages are built; absent from an older host. */
+  readonly rendering?: ProjectRendering;
 }
 
 function fail(where: string, what: string): never {
@@ -137,6 +154,13 @@ function asString(value: unknown, where: string): string {
   return value;
 }
 
+function asBoolean(value: unknown, where: string): boolean {
+  if (typeof value !== 'boolean') {
+    fail(where, 'expected boolean');
+  }
+  return value;
+}
+
 function asArray(input: unknown, where: string, max: number): unknown[] {
   if (!Array.isArray(input)) {
     fail(where, 'expected array');
@@ -156,12 +180,17 @@ function asRecord(input: unknown, where: string): Record<string, unknown> {
 
 function parsePage(input: unknown, where: string): ScanPage {
   const record = asRecord(input, where);
+  if (record['staticPaths'] !== undefined && !String(record['name']).includes('[')) {
+    fail(`${where}.staticPaths`, 'written only for a page with [name] in its address');
+  }
   return {
     path: asString(record['path'], `${where}.path`),
     name: asString(record['name'], `${where}.name`),
     route: asString(record['route'], `${where}.route`),
     ...(record['title'] === undefined ? {} : { title: asString(record['title'], `${where}.title`) }),
     ...(record['inheritedTitle'] === undefined ? {} : { inheritedTitle: asString(record['inheritedTitle'], `${where}.inheritedTitle`) }),
+    ...(record['rendering'] === undefined ? {} : { rendering: parsePageRendering(record['rendering']) }),
+    ...(record['staticPaths'] === undefined ? {} : { staticPaths: asBoolean(record['staticPaths'], `${where}.staticPaths`) }),
   };
 }
 
@@ -267,6 +296,26 @@ function parseComponent(input: unknown, where: string): ScanComponent {
     }
     out['slotText'] = record['slotText'];
   }
+  if (record['htmlProps'] !== undefined) {
+    const props = record['htmlProps'];
+    if (!Array.isArray(props) || !props.every((name) => typeof name === 'string' && /^[A-Za-z_$][\w$]*$/.test(name))) {
+      fail(where, 'htmlProps: expected prop names');
+    }
+    out['htmlProps'] = props;
+  }
+  if (record['inlineHtmlProps'] !== undefined) {
+    const props = record['inlineHtmlProps'];
+    if (!Array.isArray(props) || !props.every((name) => typeof name === 'string' && /^[A-Za-z_$][\w$]*$/.test(name))) {
+      fail(where, 'inlineHtmlProps: expected prop names');
+    }
+    out['inlineHtmlProps'] = props;
+  }
+  if (record['setHtml'] !== undefined) {
+    if (typeof record['setHtml'] !== 'boolean') {
+      fail(where, 'setHtml: expected boolean');
+    }
+    out['setHtml'] = record['setHtml'];
+  }
   if (record['hasRest'] !== undefined) {
     if (typeof record['hasRest'] !== 'boolean') {
       fail(where, 'hasRest: expected boolean');
@@ -308,6 +357,9 @@ export function parseScanResult(input: unknown): ScanResult {
   }
   if (record['warnings'] !== undefined) {
     result['warnings'] = parseScanWarnings(record['warnings']);
+  }
+  if (record['rendering'] !== undefined) {
+    result['rendering'] = parseProjectRendering(record['rendering']);
   }
   return result as unknown as ScanResult;
 }

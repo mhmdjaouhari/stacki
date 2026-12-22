@@ -24,8 +24,15 @@ import { toDigest } from '../../shared/core/brand';
 import { stampComment, stampPathProblem, type PreviewStamp } from '../../shared/page/previewToken';
 import { markChunkHtml, parsePage, resolveChunks, serializePageMarked } from '../parse/astroParser';
 import { withScopeCapture } from './scopeCapture';
+import { installSectionGuard } from './sectionGuard';
+// The generated config and Studio's integration add this plugin, so one section that throws renders as a placeholder
+// and the rest of the page renders (sectionGuard.ts).
+export { sectionGuardPlugin } from './sectionGuard';
 // The generated config counts a file's extracted <style> blocks with it (avbStyleBlockCount); it requires only this module.
 export { scanStyleBlocks } from './styleBlockScan';
+// The generated config registers this first, so Stacki's own routes answer this computer only (loopbackGuard.ts).
+export { loopbackGuardMiddleware, loopbackGuardUpgrade } from './loopbackGuard';
+import { isLoopbackAddress } from './loopbackGuard';
 import { parseVariantHeader, VARIANT_HEADER, VARIANT_SCOPE_GLOBAL, withVariantOverride, type VariantOverride } from '../../shared/page/variantOverride';
 
 export interface MarkedSource {
@@ -109,6 +116,8 @@ export function markCanvasSourceFile(file: string, projectDirectories: readonly 
 // statement withVariantOverride adds reads it during that request's render.
 const variantScope = new AsyncLocalStorage<VariantOverride>();
 Reflect.set(globalThis, VARIANT_SCOPE_GLOBAL, variantScope);
+// The same process runs the compiled components, which find the section guard on the global (sectionGuard.ts).
+installSectionGuard();
 
 /**
  * The dev server middleware for hover previews: a request that carries a valid
@@ -117,7 +126,9 @@ Reflect.set(globalThis, VARIANT_SCOPE_GLOBAL, variantScope);
  * only; nothing here can write.
  */
 export function variantScopeMiddleware(request: IncomingMessage, _response: ServerResponse, next: () => void): void {
-  const override = parseVariantHeader(request.headers[VARIANT_HEADER]);
+  // Only the editor asks for a hover preview, and the editor is this computer: a device on the network
+  // (the preview opened on the local network, loopbackGuard.ts) gets the page as written.
+  const override = isLoopbackAddress(request.socket.remoteAddress) ? parseVariantHeader(request.headers[VARIANT_HEADER]) : undefined;
   if (override === undefined) {
     next();
     return;

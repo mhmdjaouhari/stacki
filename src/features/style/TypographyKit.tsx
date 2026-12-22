@@ -148,7 +148,7 @@ export type TextFieldProps = {
   label: string;
   placeholder?: string;
   swatch?: ReactNode;
-  /** Render a colour swatch for this same property before the field. Owned here
+  /** Render a color swatch for this same property before the field. Owned here
    *  rather than passed in as `swatch` so a drag on it shows in the field: the
    *  drag writes to the canvas, not to the model this field reads. */
   swatchLabel?: string;
@@ -167,7 +167,7 @@ export function TextField(props: TextFieldProps) {
       busy={busy}
       ariaLabel={swatchLabel}
       onChange={(color, live) => {
-        // The swatch picks a colour, not the flag: a flagged colour stays so.
+        // The swatch picks a color, not the flag: a flagged color stays so.
         noteLive(live ? withImportant({ value: color, important: display.important }) : undefined);
         if (live) {
           liveSetProp(prop, color, display.important);
@@ -284,7 +284,8 @@ export function SegBar(props: SegBarProps) {
   // lags a beat behind the write (and won't sync into the focused input), so the seed
   // drives the field until the user edits it or picks a segment.
   const [seed, setSeed] = useSelectorState<string | undefined>(undefined);
-  const customMode = forceCustom || !supported.has(current);
+  // No value (a code chip's create chip) is the bar with nothing selected, not the custom field.
+  const customMode = forceCustom || (current !== '' && !supported.has(current));
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -434,7 +435,7 @@ export function SegBarSegments({
           className={`embed-editor_display-seg ${current === seg.value ? 'is-selected' : ''}`}
           disabled={busy}
           aria-label={seg.label}
-          title={seg.label}
+          data-tooltip={seg.label}
           onClick={() => onPick(seg.value)}
         >
           {seg.icon}
@@ -446,7 +447,7 @@ export function SegBarSegments({
           className="embed-editor_display-seg"
           disabled={busy}
           aria-label={translate('style.typographyKit.customAria', { name: ariaLabel })}
-          title={translate('style.typographyKit.customAria', { name: ariaLabel })}
+          data-tooltip={translate('style.typographyKit.customAria', { name: ariaLabel })}
           onClick={onMore}
         >
           <MoreIcon />

@@ -1,8 +1,10 @@
 // What the connected-CMS panel and view share: one load per subject with its
 // failure in place, the open document, and each CMS's logo.
+import { ErrorToast } from '../../ui/ErrorToast';
 import React, { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import type { RemoteCache } from './remoteCmsCache';
-import { AstroIcon, CmsIcon, PayloadIcon, SanityIcon } from '../../ui/Icons';
+import { ContentCollectionIcon } from '../../ui/ElementIcons';
+import { CmsIcon, PayloadIcon, SanityIcon } from '../../ui/Icons';
 import type { CmsSource } from '../../../shared/properties/astroContent';
 import type { RemoteResult } from '../../../shared/properties/cmsRemote';
 import { useTranslate } from '../../lib/i18n/useTranslate';
@@ -74,15 +76,15 @@ export function Loading<T>(props: {
   const translate = useTranslate();
   if (props.result === undefined) {
     return (
-      <div className="remote-cms-note">
+      <div className="remote-cms-loading">
         <SkeletonRows count={4} />
       </div>
     );
   }
   if (!props.result.ok) {
     return (
-      <div className="remote-cms-note">
-        <p className="remote-cms-failure">{props.result.message}</p>
+      <div className="remote-cms-loading">
+        <ErrorToast message={props.result.message} />
         <button type="button" onClick={props.retry}>
           {translate('cmsRemote.common.tryAgain')}
         </button>
@@ -102,7 +104,7 @@ export function ConnectionLogo(props: { readonly kind: CmsSource['kind']; readon
     case 'custom':
       return <CmsIcon size={size} />;
     case 'astro':
-      return <AstroIcon size={size} />;
+      return <ContentCollectionIcon size={size} />;
     default: {
       const exhaustive: never = props.kind;
       return exhaustive;

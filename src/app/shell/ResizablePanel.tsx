@@ -13,7 +13,6 @@ export const PANEL_WIDTH_PX_MIN = { left: 260, code: 360, right: 322 } as const 
 export const PANEL_WIDTH_PX_MAX = 600;
 const WIDTH_PX_STEP = 10;
 // Panels and layout readers mounted at once: a few per edition, so more means a leak.
-const WIDTH_LISTENERS_MAX = 64;
 
 export type PanelWidths = Readonly<Record<PanelKind, number>>;
 
@@ -73,6 +72,7 @@ export function usePanelResize(kind: PanelKind): PanelResize {
     assert(panel instanceof HTMLElement, 'Resize handle must belong to a panel');
     const startWidth = panel.getBoundingClientRect().width;
     const startX = event.clientX;
+    const mirror = screenDirection(handle);
     let nextWidth = startWidth;
     // The width is written straight to the panel's style: the drag's own local DOM work.
     const showDragWidth = (shown: number): void => {
@@ -86,7 +86,7 @@ export function usePanelResize(kind: PanelKind): PanelResize {
     startDrag(event, {
       cursor: 'col-resize',
       onMove: (move) => {
-        nextWidth = dragPanelWidth(kind, startWidth, move.clientX - startX);
+        nextWidth = dragPanelWidth(kind, startWidth, (move.clientX - startX) * mirror);
         showDragWidth(nextWidth);
       },
       onEnd: () => {
@@ -118,7 +118,7 @@ export function usePanelResize(kind: PanelKind): PanelResize {
       aria-valuenow={width}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
-      title={translate('shell.panel.resizeHint')}
+      data-tooltip={translate('shell.panel.resizeHint')}
     />
   );
   return { width, handle };
@@ -186,6 +186,15 @@ function clampWidth(width: number, kind: PanelKind): number {
   return next;
 }
 
+// A right-to-left interface lays the panels out mirrored, so the left panel sits on the
+// screen's right and grows when the pointer moves left: the screen delta is mirrored too.
+function screenDirection(handle: HTMLElement): 1 | -1 {
+  // The dir attribute, not the computed style: LocaleProvider sets it on the root, and a
+  // test DOM without a cascade still reads it.
+  const direction = handle.closest('[dir]')?.getAttribute('dir') ?? 'ltr';
+  return direction === 'rtl' ? -1 : 1;
+}
+
 function keyboardWidth(event: KeyboardEvent<HTMLDivElement>, kind: PanelKind, width: number): number | undefined {
   switch (event.key) {
     case 'Home':
@@ -195,7 +204,7 @@ function keyboardWidth(event: KeyboardEvent<HTMLDivElement>, kind: PanelKind, wi
     case 'ArrowLeft':
     case 'ArrowRight': {
       const direction = event.key === 'ArrowRight' ? 1 : -1;
-      return dragPanelWidth(kind, width, direction * WIDTH_PX_STEP);
+      return dragPanelWidth(kind, width, direction * screenDirection(event.currentTarget) * WIDTH_PX_STEP);
     }
     default:
       return undefined;
@@ -238,7 +247,6 @@ function widthsChanged(): void {
 }
 
 function subscribeWidths(changed: () => void): () => void {
-  assert(widthListeners.size < WIDTH_LISTENERS_MAX, 'Panel width listeners exceed their limit');
   widthListeners.add(changed);
   const stopRequests = subscribePanelWidthRequests(() => {
     shownWidths = undefined;

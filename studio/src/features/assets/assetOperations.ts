@@ -58,14 +58,11 @@ export async function mutateAsset(root: string, input: unknown) {
   }
   await vacant(root, destination);
   await relocate(root, rel, destination, info.isDirectory());
-  return { ok: true };
+  return { ok: true, moved: { from: rel, to: destination } };
 }
 async function relocate(root: string, rel: string, destination: string, directory: boolean) {
   const contents = directory ? await assetDirectoryContents(root, rel) : { files: [rel], directories: [] };
   const { files } = contents;
-  if (files.length > 200) {
-    throw new ReferencedError('assets.error.moveMax', { count: 200 });
-  }
   for (const file of files) {
     managedAsset(file);
     managedAsset(destination + file.slice(rel.length));
@@ -78,10 +75,10 @@ async function relocate(root: string, rel: string, destination: string, director
     const target = destination + file.slice(rel.length);
     await saveAsset(root, target, await readFile(await safePath(root, file)));
   }
-  const targets = files.map((file) => destination + file.slice(rel.length));
+  const targets = new Set(files.map((file) => destination + file.slice(rel.length)));
   const directories = state.directories.map((item) => (item === rel || item.startsWith(rel + '/') ? destination + item.slice(rel.length) : item));
   await saveAssetState(root, {
-    deleted: [...state.deleted.filter((file) => !targets.includes(file)), ...files],
+    deleted: [...state.deleted.filter((file) => !targets.has(file)), ...files],
     directories: [...directories, ...contents.directories.map((item) => destination + item.slice(rel.length))],
     removedDirectories: directory
       ? [...state.removedDirectories.filter((item) => item !== destination && !item.startsWith(destination + '/')), ...contents.directories]

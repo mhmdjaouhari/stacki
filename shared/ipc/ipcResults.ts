@@ -1,19 +1,46 @@
+import type { RemoteWireDocument } from '../properties/cmsRemoteTypeWire';
+import type { FontInspection, FontPlan, FontsChanged, FontsResult, FontsState } from '../properties/fonts/fontsContract';
+import type { FontCatalog } from '../properties/fonts/fontCatalog';
+import type { PackageFonts } from '../properties/fonts/fontProviderRequests';
+import type { FontCapabilities } from '../properties/fonts/fontCapabilities';
+import type { FontSample } from '../properties/fonts/fontChanges';
+import type { LiteralChanged, LiteralPlan, SettingTrace, TraceResult } from '../properties/settingTrace/settingTraceContract';
+import type { RedirectsChanged, RedirectsPlan, RedirectsResult, RedirectsSource, RedirectsState } from '../properties/redirects/redirectsContract';
+import type { ConfigChanged, ConfigOptionsState, ConfigPlan, ConfigResult, ConfigSource } from '../properties/configOptions/configOptionsContract';
+import type { JobStatus, PackageDetails, PackageFlag, PackagesPlan, PackagesResult, PackagesState, SearchHit } from '../properties/packages/packagesContract';
+import type { SeoChanged, SeoResult, SeoSourceText, SeoState } from '../properties/seo/seoContract';
+import type { GeneratedReply } from '../properties/seo/seoGenerated';
+import type { PasteImportResult } from '../properties/pasteImport';
 import type { MessageRef } from '../core/i18n/messageReference';
 import type { BreakpointSyncApplied, BreakpointSyncScan, BreakpointUsage } from '../properties/breakpointSyncPlan';
 import type { MicrophoneReport } from '../properties/microphone';
+import type { DictationStatus, DownloadOutcome } from '../properties/voice/dictationModel';
 import type { ClassUsageReply } from '../properties/classUsage';
 import type { PendingStyleMove, StyleMoveResolution } from '../properties/styleMoveJournal';
 import type { AiResults } from './aiChat';
+import type { ClaudeBillingReply } from './claudeBillingChannel';
+import type { AgentResults } from './projectAgentChannels';
+import type { CodeFormatReply, CodeIntelReply } from './codeIntel';
+import type { FileExplorerResults, FileGitState } from './fileExplorer';
+import type { FormattingResults } from './formattingChannels';
+import type { LintAuditsResults } from './lintAuditsChannels';
+import type { DesignSessionResults } from './designSession'; // Design mode (experimental): docs/design-mode/REMOVE.md
 import type { AppFileAnswer } from '../properties/appFiles';
 import type { AppAccessToken, AppAuthStatus } from '../properties/appAuth';
 import type { AppNetResponse } from '../properties/appNet';
 import type { AccountState } from './publishAccount';
 import type { PreviewHealth } from './previewHealth';
+import type { DevNetworkReply, DevNetworkState } from './devNetwork';
+import type { DevRestartReply } from './devServerControl';
+import type { AstroCopyCheck, AstroCopyReply, NestedSitesChoice, SiteFolderChoice } from './astroCopy';
+import type { FolderOpenChoice } from './folderOpen';
+import type { DeepLinkMessage, DeepLinkOutcome, ProjectOpenLink } from './deepLinkChannel';
 import type { CmsCheckResult, CmsConnectionList, CmsSaveResult, SanityLoginState } from '../properties/cmsConnections';
+import type { SanitySite } from '../properties/sanitySite';
+import type { ConstantEditReply, ConstantListingReply } from '../properties/cmsConstants';
 import type {
   RemoteCollection,
   RemoteAsset,
-  RemoteDocument,
   RemoteReferenceOption,
   RemoteRevision,
   RemoteDocumentList,
@@ -27,6 +54,7 @@ import type { AppFolderBroken } from '../properties/appFolders';
 import type { MarketplaceIndex } from '../properties/appMarketplace';
 import type { AppRepositoryPlaceReply } from '../properties/appPlace';
 import type { MediaConnectionList, MediaListing, MediaResult, MediaSaveResult } from '../properties/mediaHosting';
+import type { VideoUploadTicket } from '../properties/mediaHosting';
 import type { DataSample, PageTemplatePlan } from '../properties/pageTemplate';
 import type { EmDashProject } from '../properties/emdash';
 import type { EmDashInstallPlan, EmDashInstallResult } from '../properties/emdashInstall';
@@ -34,9 +62,15 @@ import type { AstroRemoteEditAnswer, AstroRemoteReadAnswer } from '../properties
 import type { RepositoryResult } from '../ipc/publishRepository';
 import type { PublishDiscovery } from '../properties/publishDiscovery';
 import type { DesktopPublishState, PublishAvailability } from '../properties/publishState';
+import type { WorkerSetupResult } from '../properties/publishWorkerSetup';
+import type { NetlifySiteResult } from '../properties/publishNetlify';
+import type { CustomPublishResult } from '../properties/publishDeployLink';
 import type { ComponentOpError } from '../properties/componentOps';
 import type { ComponentRenameSummary } from '../properties/componentRename';
 import type { PageSettingsApplied, PageSettingsSummary } from '../properties/pageSettings';
+import type { AdapterPlan } from '../properties/adapterPlan';
+import type { HostingApplied, HostingFacts, HostingPlan } from '../properties/siteHosting';
+import type { IntegrationApplied, IntegrationPlan, IntegrationsView } from '../properties/siteIntegrations';
 import type { PageBulkRemoveApplied, PageBulkRemoveSummary } from '../properties/pageBulkRemove';
 import type { WireTemplateReading } from '../properties/pageTemplateReading';
 import type { ComponentRemovalPreview } from '../properties/componentRemoval';
@@ -50,6 +84,7 @@ import type { CommitAvatarResult } from './commitAvatars';
 import type { GitHubUserSearchResult } from './githubUserSearch';
 import type { StudioStatus, StudioInstallResult, StudioAuthResult } from './studioSetup';
 import type { StudioInstallProgress } from './studioProgress';
+import type { StudioRestoreResult, StudioUpgradeCheck, StudioUpgradeResult } from './studioUpgrade';
 import type { UpdateEvent, UpdateState } from './updateState';
 import type { AppSecretScan } from '../properties/appSecrets';
 import type { SecretsListing, SecretsResult, SecretValue } from '../properties/secrets';
@@ -70,6 +105,9 @@ import type { PreviewVerdict } from '../page/previewToken';
 import type { Result } from '../core/result';
 import type { Digest } from '../core/brand';
 import type { Data } from '../core/boundary';
+import type { GitHubStartInspection, GitHubStartProblem, GitHubStartRepository } from './githubStart';
+import type { DependencyInstallState } from './dependencyInstall';
+import type { DynamicComponentsReply } from '../page/dynamicComponents';
 import {
   type WireAssetEntry,
   type WireCmsFile,
@@ -153,7 +191,11 @@ export type WirePageEdit =
     } & WirePageDiskRead)
   | { readonly ok: false; readonly error: WirePageEditError };
 
-export interface IpcResults extends AiResults {
+// DesignSessionResults: Design mode (experimental), docs/design-mode/REMOVE.md.
+export interface IpcResults extends AiResults, AgentResults, FileExplorerResults, FormattingResults, LintAuditsResults, DesignSessionResults {
+  readonly 'ai:billing': ClaudeBillingReply;
+  readonly 'codeIntel:request': CodeIntelReply;
+  readonly 'code:format': CodeFormatReply;
   readonly 'project:createDefaultsCanvas': { readonly file: string };
   readonly 'project:removeDefaultsCanvas': undefined;
   readonly 'instructions:create': InstructionWriteResult;
@@ -173,6 +215,9 @@ export interface IpcResults extends AiResults {
   readonly 'studio:status': StudioStatus;
   readonly 'studio:install': StudioInstallResult;
   readonly 'studio:setAuth': StudioAuthResult;
+  readonly 'studio:upgrade': StudioUpgradeResult;
+  readonly 'studio:upgradeCheck': StudioUpgradeCheck;
+  readonly 'studio:restore': StudioRestoreResult;
   readonly 'component:properties': Result<ComponentProperties>;
   readonly 'component:editProperties': Result<ComponentProperties & { readonly undo: string }>;
   readonly 'component:revertProperties': Result<{ readonly undo: string }>;
@@ -205,6 +250,8 @@ export interface IpcResults extends AiResults {
       }
     | {
         readonly ok: true;
+        /** Where the file or folder landed; its name differs from the source's when that name was taken. */
+        readonly rel: string;
       };
   readonly 'assets:pickUpload': {
     readonly added: number;
@@ -215,6 +262,9 @@ export interface IpcResults extends AiResults {
   readonly 'assets:convert': ConversionResult;
   readonly 'assets:rename': {
     readonly ok: true;
+  };
+  readonly 'assets:importPasted': {
+    readonly results: ReadonlyArray<PasteImportResult>;
   };
   readonly 'assets:upload': {
     readonly added: number;
@@ -233,6 +283,7 @@ export interface IpcResults extends AiResults {
         readonly asset: string;
         readonly value?: never;
       };
+  readonly 'cms:constants': ConstantListingReply;
   readonly 'cms:create': {
     readonly rel: string;
   };
@@ -240,6 +291,7 @@ export interface IpcResults extends AiResults {
     readonly ok: true;
     readonly rewritten: ReadonlyArray<string>;
   };
+  readonly 'cms:editConstants': ConstantEditReply;
   readonly 'cms:list': {
     readonly files: ReadonlyArray<WireCmsFile>;
   };
@@ -331,6 +383,8 @@ export interface IpcResults extends AiResults {
   };
   readonly 'content:remoteEdit': RemoteResult<AstroRemoteEditAnswer>;
   readonly 'content:remoteRead': RemoteResult<AstroRemoteReadAnswer>;
+  /** Parsed per operation by src/features/cms/sources/rest/restBridge.ts; never holds a key's value. */
+  readonly 'cmsRest:request': RemoteResult<unknown>;
   readonly 'content:rename': {
     readonly renamed: boolean;
     readonly pointers: number;
@@ -461,6 +515,7 @@ export interface IpcResults extends AiResults {
     readonly launchedFromGui: boolean;
   };
   readonly 'dev:inspect': PreviewHealth;
+  readonly 'dev:network': DevNetworkState;
   readonly 'dev:probe': {
     readonly ok: boolean;
     readonly status: number;
@@ -484,6 +539,8 @@ export interface IpcResults extends AiResults {
         readonly bare: boolean;
         readonly external?: never;
       };
+  readonly 'dev:setNetwork': DevNetworkReply;
+  readonly 'dev:restartServer': DevRestartReply;
   readonly 'dev:stop': {
     readonly ok: true;
   };
@@ -560,8 +617,19 @@ export interface IpcResults extends AiResults {
     readonly branch: undefined | string;
   };
   readonly 'git:repositories': readonly string[];
-  readonly 'git:clone': IpcResults['project:openDialog'];
+  readonly 'git:clone':
+    | { readonly canceled: true }
+    | { readonly canceled: false; readonly error: string; readonly errorRef?: MessageRef | undefined }
+    | { readonly canceled: false; readonly projectPath: string }
+    | { readonly canceled: false; readonly nested: NestedSitesChoice };
   readonly 'git:connect': IpcResults['git:publish'];
+  readonly 'github:startStatus': { readonly connected: boolean };
+  readonly 'github:startRepositories': readonly GitHubStartRepository[];
+  readonly 'github:startInspect': Result<GitHubStartInspection, GitHubStartProblem>;
+  readonly 'github:startCreate': Result<{ readonly projectPath: string }, GitHubStartProblem>;
+  readonly 'deps:ensure': DependencyInstallState;
+  readonly 'deps:retry': DependencyInstallState;
+  readonly 'deps:output': { readonly log: string; readonly running: boolean };
   readonly 'publish:start': DesktopPublishState;
   readonly 'publish:state': DesktopPublishState;
   readonly 'publish:availability': PublishAvailability;
@@ -569,22 +637,26 @@ export interface IpcResults extends AiResults {
   readonly 'publish:repository': RepositoryResult;
   readonly 'publish:discover': PublishDiscovery;
   readonly 'publish:account': AccountState;
+  readonly 'publish:workerSetup': WorkerSetupResult;
+  readonly 'publish:netlifySite': NetlifySiteResult;
+  readonly 'publish:custom': CustomPublishResult;
   readonly 'cmsConnections:list': CmsConnectionList;
   readonly 'cmsConnections:save': CmsSaveResult;
   readonly 'cmsConnections:remove': CmsConnectionList;
   readonly 'cmsConnections:check': CmsCheckResult;
   readonly 'cmsConnections:sanityLogin': SanityLoginState;
+  readonly 'cmsConnections:sanitySite': SanitySite;
   readonly 'cmsRemote:collections': RemoteResult<readonly RemoteCollection[]>;
   readonly 'cmsRemote:documents': RemoteResult<RemoteDocumentList>;
   readonly 'cmsRemote:create': RemoteResult<RemoteDocumentSummary>;
   readonly 'cmsRemote:delete': RemoteResult<number>;
   readonly 'cmsRemote:move': RemoteResult<RemoteDocumentList>;
-  readonly 'cmsRemote:document': RemoteResult<RemoteDocument>;
-  readonly 'cmsRemote:template': RemoteResult<RemoteDocument>;
-  readonly 'cmsRemote:write': RemoteResult<RemoteDocument>;
-  readonly 'cmsRemote:act': RemoteResult<RemoteDocument | undefined>;
+  readonly 'cmsRemote:document': RemoteResult<RemoteWireDocument>;
+  readonly 'cmsRemote:template': RemoteResult<RemoteWireDocument>;
+  readonly 'cmsRemote:write': RemoteResult<RemoteWireDocument>;
+  readonly 'cmsRemote:act': RemoteResult<RemoteWireDocument | undefined>;
   readonly 'cmsRemote:history': RemoteResult<readonly RemoteRevision[]>;
-  readonly 'cmsRemote:restore': RemoteResult<RemoteDocument>;
+  readonly 'cmsRemote:restore': RemoteResult<RemoteWireDocument>;
   readonly 'cmsRemote:references': RemoteResult<readonly RemoteReferenceOption[]>;
   readonly 'cmsRemote:upload': RemoteResult<RemoteAsset | undefined>;
   readonly 'cmsRemote:linkPreview': RemoteResult<LinkPreview | undefined>;
@@ -637,6 +709,7 @@ export interface IpcResults extends AiResults {
   readonly 'mediaHosting:discover': MediaResult<MediaAccountChoices>;
   readonly 'mediaHosting:connectAccount': MediaSaveResult;
   readonly 'mediaHosting:list': MediaResult<MediaListing>;
+  readonly 'mediaHosting:videoUpload': MediaResult<VideoUploadTicket>;
   readonly 'mediaHosting:pickUpload': MediaResult<MediaListing | undefined>;
   readonly 'mediaHosting:upload': MediaResult<MediaListing>;
   readonly 'mediaHosting:createFolder': MediaResult<MediaListing>;
@@ -671,6 +744,8 @@ export interface IpcResults extends AiResults {
     WireStatusFile &
       WireFileDescription & {
         readonly from: undefined | string;
+        /** Absent from Studio, whose lists derive it from the letter (features/git/CommitFilePicker.tsx). */
+        readonly state?: FileGitState | undefined;
       }
   >;
   readonly 'git:unpark':
@@ -684,6 +759,17 @@ export interface IpcResults extends AiResults {
         readonly errorRef?: MessageRef | undefined;
       };
   readonly 'git:worktrees': ReadonlyArray<WireWorktreeInfo>;
+  readonly 'dictation:status': DictationStatus;
+  readonly 'dictation:download': DownloadOutcome;
+  readonly 'dictation:cancel': {
+    readonly ok: true;
+  };
+  readonly 'dictation:remove': {
+    readonly kind: 'removed';
+  };
+  readonly 'dictation:reveal': {
+    readonly ok: true;
+  };
   readonly 'locale:set': {
     readonly saved: boolean;
   };
@@ -727,10 +813,61 @@ export interface IpcResults extends AiResults {
   readonly 'mcp:revealCodex': McpResult<McpServerConfig>;
   readonly 'mcp:applyCodex': McpResult<McpCodexState>;
   readonly 'emdash:project': EmDashProject;
+  readonly 'seo:read': SeoState;
+  readonly 'seo:change': SeoResult<SeoChanged>;
+  readonly 'seo:setUp': SeoResult<SeoChanged>;
+  readonly 'seo:revert': SeoResult<SeoChanged>;
+  readonly 'seo:readSource': SeoResult<SeoSourceText>;
+  readonly 'seo:saveSource': SeoResult<SeoChanged>;
+  readonly 'fonts:read': FontsResult<FontsState>;
+  readonly 'fonts:inspect': FontsResult<FontInspection>;
+  readonly 'fonts:choose': FontsResult<FontInspection>;
+  readonly 'fonts:preview': FontsResult<FontPlan>;
+  readonly 'fonts:setUp': FontsResult<FontsChanged>;
+  readonly 'fonts:revert': FontsResult<FontsChanged>;
+  readonly 'fonts:previewChange': FontsResult<FontPlan>;
+  readonly 'fonts:change': FontsResult<FontsChanged>;
+  readonly 'fonts:recover': FontsResult<FontsChanged>;
+  readonly 'fonts:catalog': FontsResult<FontCatalog>;
+  readonly 'fonts:packageFonts': FontsResult<PackageFonts>;
+  readonly 'fonts:onlinePreview': FontsResult<{ readonly bytes: Uint8Array }>;
+  readonly 'fonts:sample': FontsResult<FontSample>;
+  readonly 'fonts:capabilities': FontsResult<FontCapabilities>;
+  readonly 'fonts:fileSample': FontsResult<FontSample>;
+  readonly 'redirects:read': RedirectsResult<RedirectsState>;
+  readonly 'redirects:preview': RedirectsResult<RedirectsPlan>;
+  readonly 'redirects:change': RedirectsResult<RedirectsChanged>;
+  readonly 'redirects:revert': RedirectsResult<RedirectsChanged>;
+  readonly 'redirects:readSource': RedirectsResult<RedirectsSource>;
+  readonly 'redirects:saveSource': RedirectsResult<RedirectsChanged>;
+  readonly 'trace:read': TraceResult<SettingTrace>;
+  readonly 'trace:preview': TraceResult<LiteralPlan>;
+  readonly 'trace:change': TraceResult<LiteralChanged>;
+  readonly 'trace:revert': TraceResult<LiteralChanged>;
+  readonly 'config:read': ConfigResult<ConfigOptionsState>;
+  readonly 'config:preview': ConfigResult<ConfigPlan>;
+  readonly 'config:change': ConfigResult<ConfigChanged>;
+  readonly 'config:revert': ConfigResult<ConfigChanged>;
+  readonly 'config:readSource': ConfigResult<ConfigSource>;
+  readonly 'config:saveSource': ConfigResult<ConfigChanged>;
+  readonly 'packages:read': PackagesResult<PackagesState>;
+  readonly 'packages:consent': PackagesResult<PackagesState>;
+  readonly 'packages:check': PackagesResult<PackagesState>;
+  readonly 'packages:search': PackagesResult<readonly SearchHit[]>;
+  readonly 'packages:details': PackagesResult<PackageDetails>;
+  readonly 'packages:flags': PackagesResult<readonly PackageFlag[]>;
+  readonly 'packages:plan': PackagesResult<PackagesPlan>;
+  readonly 'packages:start': PackagesResult<{ readonly id: string }>;
+  readonly 'packages:job': PackagesResult<JobStatus>;
+  readonly 'packages:cancel': PackagesResult<{ readonly cancelled: true }>;
+  readonly 'seo:generated': GeneratedReply;
+  readonly 'seo:build': GeneratedReply;
+  readonly 'seo:cancelBuild': { readonly ok: true };
   readonly 'emdash:installPlan': EmDashInstallPlan;
   readonly 'emdash:install': EmDashInstallResult;
   readonly 'emdash:installCancel': { readonly ok: true };
   readonly 'emdash:adminUrl': { readonly url: string | undefined };
+  readonly 'page:dynamicComponents': DynamicComponentsReply;
   readonly 'page:dynamicPaths':
     | {
         readonly entries: ReadonlyArray<never>;
@@ -758,6 +895,15 @@ export interface IpcResults extends AiResults {
   readonly 'page:removeMany': Result<PageBulkRemoveApplied>;
   readonly 'page:readTemplate': WireTemplateReading;
   readonly 'page:retargetTemplate': Result<PageSettingsApplied>;
+  readonly 'page:setRendering': Result<PageSettingsApplied>;
+  readonly 'page:planAdapter': Result<AdapterPlan>;
+  readonly 'page:addAdapter': Result<PageSettingsApplied>;
+  readonly 'site:readHosting': Result<HostingFacts>;
+  readonly 'site:planHosting': Result<HostingPlan>;
+  readonly 'site:applyHosting': Result<HostingApplied>;
+  readonly 'site:readIntegrations': Result<IntegrationsView>;
+  readonly 'site:planIntegration': Result<IntegrationPlan>;
+  readonly 'site:applyIntegration': Result<IntegrationApplied>;
   readonly 'page:move': {
     readonly newPath: string;
   };
@@ -808,23 +954,14 @@ export interface IpcResults extends AiResults {
   readonly 'project:injectedRoutes': {
     readonly routes: ReadonlyArray<WireInjectedRoute>;
   };
-  readonly 'project:openDialog':
-    | {
-        readonly canceled: true;
-        readonly error?: never;
-        readonly projectPath?: never;
-      }
-    | {
-        readonly canceled: false;
-        readonly error: string;
-        readonly errorRef?: MessageRef | undefined;
-        readonly projectPath?: never;
-      }
-    | {
-        readonly canceled: false;
-        readonly projectPath: string;
-        readonly error?: never;
-      };
+  readonly 'project:openSiteDialog': SiteFolderChoice;
+  readonly 'project:inspectFolder': FolderOpenChoice;
+  readonly 'project:takeOpenedFolders': readonly FolderOpenChoice[];
+  readonly 'deepLink:take': readonly DeepLinkMessage[];
+  readonly 'deepLink:answer': DeepLinkOutcome;
+  readonly 'deepLink:projectLink': ProjectOpenLink;
+  readonly 'project:checkAstroCopy': AstroCopyCheck;
+  readonly 'project:createAstroCopy': AstroCopyReply;
   readonly 'project:parentDialog':
     | {
         readonly canceled: true;

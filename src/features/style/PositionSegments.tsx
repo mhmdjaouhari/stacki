@@ -9,7 +9,7 @@ import VariableConnect from './VariableConnect';
 import KeywordConnect, { VariableMenuItem } from './KeywordConnect';
 import type { ResolvedProp } from './model/resolved';
 import SegmentPill from './components/SegmentPill';
-import { commitInPlace } from './model/commitInPlace';
+import { commitInPlace } from './model/commitStyleInPlace';
 import { ChevronIcon, MenuItem } from './components/MenuParts';
 import { useCustomFocus } from './model/fieldHooks';
 import { keepImportant, parseImportant } from './model/styleDisplay';
@@ -48,7 +48,8 @@ export type SegmentedIconControlProps = {
 
 export function SegmentedIconControl({ prop, ariaLabel, segments, current, busy, setProp, liveSetProp, clearProp }: SegmentedIconControlProps) {
   const supported = new Set(segments.map((segment) => segment.value));
-  const customMode = !supported.has(current);
+  // No value (a code chip's create chip) is the bar with nothing selected, not the custom field.
+  const customMode = current !== '' && !supported.has(current);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const { inputRef, requestFocus } = useCustomFocus({ customMode, busy });
@@ -203,7 +204,7 @@ export function SegmentButtons({
       aria-checked={current === segment.value}
       className={`embed-editor_display-seg ${current === segment.value ? 'is-selected' : ''}`}
       disabled={busy}
-      title={segment.label}
+      data-tooltip={segment.label}
       aria-label={segment.label}
       onClick={() => onPick(segment.value)}
     >

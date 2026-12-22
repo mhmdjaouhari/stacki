@@ -10,11 +10,16 @@ export const messages = {
   'shell.apps.tooLargeToUndo': '{label}: demasiado grande para deshacer',
   'shell.canvas.copyDetails': 'Copiar detalles',
   'shell.canvas.errorShown': 'No se puede mostrar la página: {message}',
+  'shell.canvas.openFailedFile': 'Abrir archivo',
   'shell.canvas.otherPage':
     'El lienzo no está mostrando {file} ahora mismo. Puede que muestre un error, una redirección u otra página, así que los clics seleccionan la página en lugar de sus elementos.',
   'shell.canvas.outOfStep': 'El lienzo no se puso al día con tus archivos a tiempo, así que ese clic no seleccionó nada. Recarga el lienzo para sincronizarlo.',
   'shell.canvas.recovered': 'Arreglado: la página ha vuelto',
   'shell.canvas.reload': 'Recargar lienzo',
+  'shell.canvas.sectionFailed':
+    '{name} no se pudo renderizar, así que se muestra como marcador de posición. El resto de la página sigue funcionando. Error: {message}',
+  'shell.canvas.sectionsFailed':
+    'Secciones que no se pudieron renderizar: {count}. Se muestran como marcadores de posición y el resto de la página sigue funcionando. Primer error, en {name}: {message}',
   'shell.canvas.tooLarge':
     'Esta página es más grande de lo que el lienzo puede relacionar con sus archivos, así que los clics no pueden seleccionar. Selecciona los elementos en el Navegador.',
   'shell.canvas.unmarked':
@@ -143,12 +148,12 @@ export const messages = {
   'shell.publish.commitMessage': 'Mensaje del commit',
   'shell.publish.commitPlaceholder': 'Describe tus cambios',
   'shell.publish.commitTitle': 'Confirmar cambios',
-  'shell.publish.preparing': 'Preparando la publicación…',
   'shell.refusal.classAdd': 'Stacki no pudo añadir la clase «{name}». Revisa el nombre de la clase y vuelve a intentarlo.',
   'shell.refusal.elementGone': 'El elemento ya no existe',
   'shell.refusal.noElement': 'No hay ningún elemento seleccionado',
   'shell.refusal.notQueued': 'No se pudo poner en cola la edición',
   'shell.refusal.plainText': 'El texto sin formato no tiene etiqueta para una clase. Haz clic derecho y usa primero Convertir en.',
+  'shell.codeWindow.closingTag': 'Elimina {tag} para guardar. Cierra el bloque antes de tiempo, así que tus cambios no se guardarán hasta que lo quites.',
   'shell.rejection.anchorAmbiguous': 'El archivo cambió y ahora varios elementos coinciden con el que editaste.',
   'shell.rejection.anchorMoved': 'El elemento que editaste ya no está donde estaba.',
   'shell.rejection.couldntApply': 'Stacki no pudo aplicar esta edición. {reason}',

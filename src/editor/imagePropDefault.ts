@@ -14,6 +14,7 @@
 // alias `@/assets/hero.png`), rooted for one in public/ (`/hero.png`), or a
 // full URL. Pure, so the rules are pinned by tests without a renderer.
 
+import { PLATFORM_LIMITS } from '../../shared/core/limits';
 import { assert } from '../../shared/core/assert';
 import { ENGLISH_TRANSLATE } from '../../shared/properties/i18n/englishTranslator';
 import type { Translator } from '../../shared/properties/i18n/messageRef';
@@ -26,7 +27,7 @@ export type ImageDefault = { readonly kind: 'asset'; readonly specifier: string;
 // i18n-ignore: the name of Astro's type, code written into the component.
 export const IMAGE_TYPE = { name: 'ImageMetadata', path: 'astro' } as const;
 
-export const IMAGE_LIMITS = { sourceCharsMax: 2048, baseCharsMax: 48 } as const satisfies Record<string, number>;
+export const IMAGE_LIMITS = { sourceCharsMax: PLATFORM_LIMITS.stringUnitsMax, baseCharsMax: 48 } as const satisfies Record<string, number>;
 
 // The image files Astro's asset pipeline imports as ImageMetadata.
 const IMPORTABLE = /\.(png|jpe?g|webp|avif|gif|svg|tiff?)$/i;
@@ -57,6 +58,20 @@ export function imageDefaultOf(source: string, translate: Translator = ENGLISH_T
     return ok({ kind: 'url', url: text });
   }
   return err(translate('editor.imageDefault.chooseOrUrl'));
+}
+
+/**
+ * What `source` names as the default when the person may choose none. An empty
+ * source is no default, which is valid: the prop is optional and an instance
+ * supplies the image, or it is required and must. A non-empty source is read
+ * as imageDefaultOf reads it, so a half-typed address still says why it fails.
+ */
+export function imageDefaultChoice(source: string, translate: Translator = ENGLISH_TRANSLATE): Result<ImageDefault | undefined, string> {
+  assert(source.length <= IMAGE_LIMITS.sourceCharsMax * 2, 'imageDefaultChoice: a source is bounded');
+  if (source.trim() === '') {
+    return ok(undefined);
+  }
+  return imageDefaultOf(source, translate);
 }
 
 /** The type the prop is declared with: the imported image's metadata, or a URL's string. */

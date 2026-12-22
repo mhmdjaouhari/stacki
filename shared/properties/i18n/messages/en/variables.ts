@@ -3,7 +3,7 @@
 import type { CatalogOf } from '../../../../core/i18n/catalog';
 
 export const messages = {
-  'variables.cell.chooseColor': 'Choose the colour for {name}',
+  'variables.cell.chooseColor': 'Choose the color for {name}',
   'variables.cell.editCurve': 'Edit the curve for {name}',
   'variables.count': { one: '1 variable', other: '{count} variables' },
   'variables.dragToReorder': 'Drag to reorder',
@@ -15,6 +15,7 @@ export const messages = {
   'variables.error.collaboratorChanged': 'A collaborator changed this source. Refresh and try again.',
   'variables.error.delete': 'Could not delete that.',
   'variables.error.duplicate': 'Could not duplicate that.',
+  'variables.error.fileNotEditable': '{file} can’t be edited in Studio (its name or size), so nothing was changed.',
   'variables.error.headingCannotContainCommentEnd': 'A heading cannot contain "*/".',
   'variables.error.headingNeedsName': 'A heading needs a name.',
   'variables.error.headingNotComment': 'That heading is no longer a comment.',
@@ -57,6 +58,9 @@ export const messages = {
   'variables.panel.allFiles': 'All files',
   'variables.panel.cssVariables': 'CSS variables',
   'variables.panel.empty': 'No CSS custom properties found in this project’s stylesheets or {tag} tags.',
+  'variables.panel.view': 'File view',
+  'variables.panel.viewList': 'List',
+  'variables.panel.viewTree': 'Tree',
   'variables.saved': 'Saved',
   'variables.scope.page': 'This page',
   'variables.scope.pageDetail': 'Declared in a {tag} on this page, so it applies on this page only.',
@@ -72,7 +76,7 @@ export const messages = {
   'variables.settings.hideFromSuggestions': 'Hide from variable suggestions',
   'variables.settings.showInSuggestions': 'Show in variable suggestions',
   'variables.title': 'Variables',
-  'variables.type.color': 'Colour',
+  'variables.type.color': 'Color',
   'variables.type.number': 'Number',
   'variables.type.size': 'Size',
   'variables.type.text': 'Text',

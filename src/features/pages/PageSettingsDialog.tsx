@@ -1,9 +1,13 @@
 // The Page settings dialog: one sheet per page, opened from the gear on a page row. Grouped sections, top to bottom:
-// General (the URL name, or the Homepage badge for `/`), Homepage (make this page the homepage), Layout props (the
+// General (the URL name, the folder with the page's address as its helper line, and the homepage action row, or the
+// Homepage badge for `/`), Rendering (built once
+// or on each visit: ./rendering/RenderingField.tsx), Layout props (the
 // layout instance's props, drawn by the host with the Properties panel's own editors) and Template (a CMS template's
-// settings, also from the host). The header holds Duplicate, Delete and Close. Every step that writes asks first,
+// settings, also from the host). The sections share the dialog's one surface: a heading and space set them apart,
+// never a card inside the dialog's card. The header holds Duplicate, Delete and Close. Every step that writes asks first,
 // inside the dialog, with what will happen (the plan main worked out without writing); nothing here is a native dialog.
 // Host-agnostic: Desktop and Studio pass what they can do, and say why in place of what they cannot.
+import { useGrowingSlice } from '../../ui/growingSlice';
 import { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { assert } from '../../../shared/core/assert';
@@ -27,9 +31,15 @@ import { useTranslate, useTranslateDescribed } from '../../lib/i18n/useTranslate
 import { pageDisplayLabel } from '../../lib/pageName';
 import { tooltipHost, useDelayedTooltip } from '../../ui/delayedTooltip';
 import { CopyIcon, FolderIcon, FolderPlusIcon, HomeIcon, TrashIcon } from '../../ui/Icons';
+import { ErrorToast } from '../../ui/ErrorToast';
+import { reportErrorToast } from '../../ui/errorNotices';
 import Popup from '../../ui/Popup';
+import InfoHint from '../../ui/InfoHint';
+import TipAnchor from '../../ui/TipAnchor';
 import Dropdown, { popupBox } from '../../ui/Dropdown';
 import { SkeletonRows } from '../../ui/Skeleton';
+import { RenderingField } from './rendering/RenderingField';
+import type { PageRenderingHost } from './rendering/renderingHost';
 import './pageSettings.css';
 
 export interface PageSettingsHost {
@@ -54,6 +64,8 @@ export interface PageSettingsDialogProps {
   readonly layoutProps?: ReactNode;
   /** The Template section's content for a CMS template page; undefined leaves the section out. */
   readonly template?: ReactNode;
+  /** How the page is built and what the host can change about it; undefined leaves the Rendering section out. */
+  readonly rendering?: PageRenderingHost | undefined;
   readonly close: () => void;
 }
 
@@ -90,11 +102,7 @@ export function PageSettingsDialog(props: PageSettingsDialogProps) {
           </div>
           <div className="page-settings-body">
             {inSections(model.step) ? <SettingsSections model={model} props={props} /> : <ConfirmStep model={model} props={props} />}
-            {model.problem !== undefined && (
-              <div className="page-settings-problem" role="alert">
-                {model.problem}
-              </div>
-            )}
+            <ErrorToast message={model.problem} />
           </div>
         </>
       )}
@@ -258,6 +266,12 @@ function SettingsSections({ model, props }: { readonly model: Model; readonly pr
         <h3>{translate('pages.settings.section.general')}</h3>
         {home ? <HomeBadge /> : <UrlNameField key={props.page.name} model={model} props={props} />}
       </section>
+      {props.rendering !== undefined && (
+        <section className="page-settings-section">
+          <h3>{translate('pages.rendering.label')}</h3>
+          <RenderingField page={props.page} host={props.rendering} disabled={model.busy || !props.allowed.rename} />
+        </section>
+      )}
       {props.layoutProps !== undefined && (
         <section className="page-settings-section page-settings-layout">
           <h3>{translate('pages.settings.section.layout')}</h3>
@@ -278,11 +292,12 @@ function HomeBadge() {
   const translate = useTranslate();
   return (
     <div className="page-settings-home">
-      <span className="page-settings-badge">
-        <HomeIcon size={12} />
-        {translate('pages.settings.homeBadge')}
-      </span>
-      <span className="page-settings-note">{translate('pages.settings.home.isHome')}</span>
+      <TipAnchor text={translate('pages.settings.home.isHome')}>
+        <span className="page-settings-badge">
+          <HomeIcon size={12} />
+          {translate('pages.settings.homeBadge')}
+        </span>
+      </TipAnchor>
     </div>
   );
 }
@@ -304,6 +319,7 @@ function UrlNameField({ model, props }: { readonly model: Model; readonly props:
   const [made, setMade] = useState<string | undefined>(undefined);
   const anchor = useRef<HTMLDivElement>(null);
   const justMade = useRef<string | undefined>(undefined);
+  const toasted = useRef<string | undefined>(undefined);
   const known = made === undefined ? props.folders : [...props.folders, made];
   const inventory = { pages: props.pages.map((page) => page.name), folders: known };
   // A folder made in this same gesture is not in `known` until the next render: it is checked as known already.
@@ -317,7 +333,36 @@ function UrlNameField({ model, props }: { readonly model: Model; readonly props:
     if (next.kind === 'valid' && props.allowed.rename && !model.busy) {
       void model.begin({ kind: 'rename', to: next.change.to });
     }
+    // Committing a refused name says why once; typing toward a valid one stays quiet, the field's error look shows the state.
+    // Enter and then leaving the field commit the same text twice: the reason is said once per text.
+    const said = `${typed}\n${chosen}`;
+    if (next.kind === 'invalid' && toasted.current !== said) {
+      toasted.current = said;
+      reportErrorToast(translateDescribed(next.problem));
+    }
+    if (next.kind === 'valid') {
+      toasted.current = undefined;
+    }
   };
+  const field = (
+    <input
+      id={id}
+      value={dynamic ? original : name}
+      readOnly={dynamic}
+      maxLength={200}
+      spellCheck={false}
+      disabled={!props.allowed.rename || model.busy}
+      aria-invalid={current.kind === 'invalid'}
+      onChange={(event) => setName(event.currentTarget.value)}
+      onBlur={() => offer(name, folder)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          offer(name, folder);
+        }
+      }}
+    />
+  );
   const revert = () => {
     setName(original);
     setFolder(originalFolder);
@@ -334,30 +379,7 @@ function UrlNameField({ model, props }: { readonly model: Model; readonly props:
     <div className="page-settings-general" ref={anchor}>
       <div className="props-field">
         <label htmlFor={id}>{translate('pages.rename.urlName')}</label>
-        <input
-          id={id}
-          value={dynamic ? original : name}
-          readOnly={dynamic}
-          maxLength={200}
-          spellCheck={false}
-          disabled={!props.allowed.rename || model.busy}
-          aria-invalid={current.kind === 'invalid'}
-          aria-describedby={id + '-status'}
-          onChange={(event) => setName(event.currentTarget.value)}
-          onBlur={() => offer(name, folder)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              offer(name, folder);
-            }
-          }}
-        />
-        {dynamic && <div className="page-settings-note">{translate('pages.settings.slug.dynamic')}</div>}
-        {current.kind === 'invalid' && (
-          <div id={id + '-status'} className="page-rename-error" role="status">
-            {translateDescribed(current.problem)}
-          </div>
-        )}
+        {dynamic ? <TipAnchor text={translate('pages.settings.slug.dynamic')}>{field}</TipAnchor> : field}
       </div>
       <div className="props-field">
         <label>{translate('pages.settings.folder')}</label>
@@ -391,15 +413,10 @@ function UrlNameField({ model, props }: { readonly model: Model; readonly props:
           }}
         />
         <div className="page-settings-address" aria-label={translate('pages.sample.address') + ': ' + props.page.route}>
-          {props.page.route}
+          {translate('pages.settings.address', { url: props.page.route })}
         </div>
       </div>
-      {!dynamic && (
-        <div className="props-field">
-          <label>{translate('pages.settings.home.label')}</label>
-          <HomeButton model={model} props={props} />
-        </div>
-      )}
+      {!dynamic && <HomeButton model={model} props={props} />}
       {offered !== undefined && anchor.current !== null && (
         <StepPopover
           step={offered}
@@ -488,7 +505,8 @@ function StepPopover(props: {
   );
 }
 
-// "Make this page the homepage": a compact button in General; what it replaces, or why it cannot, is its tooltip.
+// "Make this page the homepage": one action row in General, a field-height button and a '?' that says what the swap
+// does. What it replaces, or why it cannot, is the button's own tooltip.
 function HomeButton({ model, props }: { readonly model: Model; readonly props: PageSettingsDialogProps }) {
   const translate = useTranslate();
   const translateDescribed = useTranslateDescribed();
@@ -502,39 +520,43 @@ function HomeButton({ model, props }: { readonly model: Model; readonly props: P
   const tip = reason ?? replaces;
   const offered = model.step.kind !== 'settings' && model.step.action.kind === 'home' ? model.step : undefined;
   return (
-    <span ref={host} className="page-settings-tip page-settings-home-button" onMouseEnter={tooltip.show} onMouseLeave={tooltip.hide}>
-      <button
-        type="button"
-        aria-description={tip}
-        disabled={model.busy || !props.allowed.rename || reason !== undefined}
-        onClick={() => {
-          if (swap.ok) {
-            void model.begin({ kind: 'home', moves: swap.value });
-          }
-        }}
-      >
-        <HomeIcon size={12} />
-        {translate('pages.settings.home.make')}
-      </button>
-      {offered !== undefined && host.current !== null && (
-        <StepPopover
-          step={offered}
-          anchor={host.current}
-          props={props}
-          confirmLabel={translate('pages.settings.home.confirm')}
-          confirm={() => void model.confirm()}
-          cancel={model.cancel}
-        />
-      )}
-      {tooltip.value !== undefined &&
-        tip !== undefined &&
-        createPortal(
-          <div className="rail-tooltip below" role="tooltip" style={tooltip.value}>
-            {tip}
-          </div>,
-          tooltipHost(host.current ?? undefined),
+    <div className="props-field page-settings-home-row">
+      <span ref={host} className="page-settings-tip page-settings-home-button" onMouseEnter={tooltip.show} onMouseLeave={tooltip.hide}>
+        <button
+          type="button"
+          className="page-settings-home-action"
+          aria-description={tip}
+          disabled={model.busy || !props.allowed.rename || reason !== undefined}
+          onClick={() => {
+            if (swap.ok) {
+              void model.begin({ kind: 'home', moves: swap.value });
+            }
+          }}
+        >
+          <HomeIcon size={12} />
+          {translate('pages.settings.home.make')}
+        </button>
+        {offered !== undefined && host.current !== null && (
+          <StepPopover
+            step={offered}
+            anchor={host.current}
+            props={props}
+            confirmLabel={translate('pages.settings.home.confirm')}
+            confirm={() => void model.confirm()}
+            cancel={model.cancel}
+          />
         )}
-    </span>
+        {tooltip.value !== undefined &&
+          tip !== undefined &&
+          createPortal(
+            <div className="rail-tooltip below" role="tooltip" style={tooltip.value}>
+              {tip}
+            </div>,
+            tooltipHost(host.current ?? undefined),
+          )}
+      </span>
+      <InfoHint mark="help" text={translate('pages.settings.home.help')} label={translate('pages.settings.home.make')} />
+    </div>
   );
 }
 
@@ -577,16 +599,20 @@ function ConfirmStep({ model, props }: { readonly model: Model; readonly props: 
   );
 }
 
+/** Places drawn at a time; the rest come as the list is scrolled. */
+const REVIEWS_BATCH = 100;
+
 function ReviewList({ summary }: { readonly summary: PageSettingsSummary }) {
   const translate = useTranslate();
+  const { shown, more, rootRef, sentinelRef } = useGrowingSlice('reviews', summary.reviews.length, REVIEWS_BATCH);
   if (summary.reviews.length === 0) {
     return undefined;
   }
   return (
     <div className="page-settings-review">
       <div className="page-settings-note">{translate('pages.settings.confirm.review')}</div>
-      <ul>
-        {summary.reviews.map((review) => (
+      <ul ref={rootRef}>
+        {summary.reviews.slice(0, shown).map((review) => (
           <li key={review.file + ':' + review.line}>
             <span className="page-settings-review-place">
               {review.file}:{review.line}
@@ -594,8 +620,8 @@ function ReviewList({ summary }: { readonly summary: PageSettingsSummary }) {
             <span className="page-settings-review-text">{review.text}</span>
           </li>
         ))}
+        {more && <li ref={sentinelRef} aria-hidden="true" />}
       </ul>
-      {summary.reviewsMore > 0 && <div className="page-settings-note">{translate('pages.settings.confirm.reviewMore', { count: summary.reviewsMore })}</div>}
     </div>
   );
 }

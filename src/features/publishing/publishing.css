@@ -10,9 +10,10 @@
   padding-block: 0;
   line-height: 1;
 }
-.stacki-publish-main > button {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+/* Square only where the menu half follows: a role that sends for review gets this button alone, round on both ends. */
+.stacki-publish-main:not(:last-child) > button {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 .stacki-publish-main {
   display: flex;
@@ -44,16 +45,19 @@
   width: auto;
 }
 .stacki-publish-option:has(> .stacki-publish-repository) > button {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 .stacki-publish-repository {
   /* The link stays usable independently of whether the publishing action is disabled. */
   display: grid;
   place-items: center;
   flex: 0 0 28px;
-  border-left: 1px solid var(--panel, #242424);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-inline-start: 1px solid var(--panel, #242424);
+  border-start-start-radius: 0;
+  border-start-end-radius: var(--radius);
+  border-end-end-radius: var(--radius);
+  border-end-start-radius: 0;
   background: var(--bg-input);
   color: var(--text-dim);
   cursor: pointer;
@@ -75,9 +79,9 @@
 }
 
 .stacki-publish-split > .stacki-publish-arrow {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  border-left: 1px solid color-mix(in srgb, var(--accent) 65%, black);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 65%, black);
   width: 20px;
   min-width: 20px;
   padding-inline: 0;
@@ -97,7 +101,7 @@
 }
 .stacki-publish-split[data-state='current'] > .stacki-publish-arrow,
 .stacki-publish-split[data-state='unconfirmed'] > .stacki-publish-arrow {
-  border-left: 0;
+  border-inline-start: 0;
   background: var(--bg-input);
   color: var(--text-dim);
 }
@@ -116,7 +120,7 @@
 .stacki-publish-menu {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
+  inset-inline-end: 0;
   z-index: 100;
   display: grid;
   gap: 4px;
@@ -127,12 +131,18 @@
   background: var(--panel, #242424);
   box-shadow: 0 8px 24px #0004;
 }
+/* Ten destinations still fit a small window: the menu scrolls instead of leaving it. */
+.stacki-publish-menu.stacki-publish-menu-long {
+  max-height: calc(100vh - var(--titlebar-control-height) - 32px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 .stacki-publish-menu button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  text-align: left;
+  text-align: start;
 }
 .stacki-publish-menu button > svg {
   width: 16px;
@@ -248,7 +258,7 @@
   height: 18px;
   min-height: 0;
   padding: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
   border: 0;
   border-radius: 999px;
   background: var(--bg-active);
@@ -258,7 +268,7 @@
   content: '';
   position: absolute;
   top: 3px;
-  left: 3px;
+  inset-inline-start: 3px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
@@ -269,6 +279,10 @@
 }
 .publish-target-switch:checked::before {
   transform: translateX(12px);
+}
+/* The knob starts at the inline start, so in a right-to-left layout it slides the other way. */
+:root[dir='rtl'] .publish-target-switch:checked::before {
+  transform: translateX(-12px);
 }
 .publish-settings .publish-target-switch:disabled {
   cursor: default;
@@ -288,7 +302,12 @@
   gap: 16px;
   padding-top: 16px;
 }
-/* The message and its one next step (install, sign in, refresh) sit together under the field. */
+/* The one next step (connect, sign in, refresh) under the field; its message is a toast or the (i) tip beside it. */
+.publish-connection-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .publish-settings .publish-connection-recovery {
   display: grid;
   justify-items: start;
@@ -304,6 +323,8 @@
   flex-shrink: 0;
   padding: 12px 20px;
   background: inherit;
+  /* Stacki separates with fills, never divider lines: the footer sits on the dialog's own background. */
+  border-top: 0;
 }
 .modal.publish-status {
   width: min(420px, calc(100vw - 32px));
@@ -427,20 +448,13 @@
   padding: 12px;
   border-radius: var(--radius);
   background: var(--bg-input);
-  text-align: left;
+  text-align: start;
 }
 .publish-status-results > div > span {
   flex: 1;
 }
 .publish-status-results > div > svg:last-child {
   color: var(--green);
-}
-.publish-status-body .publish-status-note {
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--bg-input);
-  font-size: 12px;
 }
 
 .publish-settings .publish-connections {
@@ -467,7 +481,7 @@
 .publish-settings [data-loading='true'] .dd-trigger::after {
   content: '';
   position: absolute;
-  left: 10px;
+  inset-inline-start: 10px;
   top: 50%;
   width: 56%;
   height: 12px;
@@ -531,7 +545,7 @@
 
 .publish-dropdown .dd-check {
   order: 1;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .publish-field-actions {
@@ -546,6 +560,15 @@
   /* Creation is a separate task; its dialog only needs space for the two fields. */
   height: auto;
 }
+/* The sign-in's one line and its (?) tip, which holds how to use another login. */
+.publish-account-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.publish-add-account .publish-setup-button {
+  justify-content: center;
+}
 .publish-account-code {
   text-align: center;
   font-family: monospace;
@@ -556,7 +579,7 @@
 .publish-settings-loading {
   position: absolute;
   top: 22px;
-  right: 20px;
+  inset-inline-end: 20px;
   visibility: hidden;
   animation: none;
 }
@@ -598,7 +621,7 @@
 
 .publish-dropdown .dd-description {
   flex: 0 0 6ch;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--text-dim);
   font-size: 10px;
 }
@@ -607,5 +630,145 @@
 }
 /* The check precedes the description in markup but follows it visually via order. */
 .publish-dropdown .dd-option:has(.dd-description) .dd-check {
-  margin-left: 0;
+  margin-inline-start: 0;
+}
+/* Worker setup's primary button: the spinner sits inside it while setup runs, white on the blue fill it keeps. */
+.publish-setup-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.publish-setup-button .mini-spinner {
+  border-color: rgba(255, 255, 255, 0.35);
+  border-top-color: white;
+}
+
+.publish-settings .publish-label-info {
+  display: flex;
+  align-items: center;
+}
+/* Added destinations are told apart by their own fills, never by dividers. */
+.publish-destinations {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.publish-add-wrap {
+  display: grid;
+}
+.publish-settings .publish-add-destination {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.publish-destination {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.publish-destination-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.publish-settings .publish-destination-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+}
+.publish-settings button.publish-destination-toggle:hover,
+.publish-settings button.publish-destination-toggle:focus-visible {
+  background: var(--bg-active);
+}
+.publish-destination-toggle > svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.publish-destination-name {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.publish-destination-host {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.publish-settings .publish-destination-remove {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-dim);
+}
+.publish-settings .publish-destination-remove:hover,
+.publish-settings .publish-destination-remove:focus-visible {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.publish-destination-fields {
+  display: grid;
+  gap: 14px;
+  padding: 6px;
+}
+.publish-status-destination {
+  margin-top: -10px;
+  color: var(--text-dim);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.stacki-publish-destination-name {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.publish-link-saved {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.publish-link-saved > input,
+.publish-link-saved > .publish-link-mask {
+  flex: 1;
+  min-width: 0;
+}
+.publish-settings .publish-link-saved > button {
+  flex: 0 0 auto;
+  min-height: 32px;
+}
+.publish-link-mask {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text-dim);
+  font-size: 12px;
 }

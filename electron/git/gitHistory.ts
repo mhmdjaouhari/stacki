@@ -27,7 +27,14 @@
 // "Home" needs the project's routing, which lives in project/ — so that
 // translation happens at the IPC edge, and this module stays about git.
 
+import { lstat, open } from 'node:fs/promises';
+import path from 'node:path';
+import { assert } from '../../shared/core/assert';
+import type { FileGitState } from '../../shared/ipc/fileExplorer';
+import { ReferencedError } from '../../shared/properties/i18n/referencedError';
+import { MAIN_LIMITS } from '../lib/mainLimits';
 import { gitErrorDetail } from './git';
+import { projectPrefix } from './gitState';
 import type { Git } from './git';
 
 // Field and record separators: git will happily put anything in a subject
@@ -103,16 +110,25 @@ async function log(
 ): Promise<{ commits: CommitInfo[]; atEnd: boolean }> {
   // Topological order keeps every parent below its children even when clocks
   // disagree. Exclude stashes because their synthetic commits are not history.
-  const args = ['log', '--topo-order', '--decorate=short', `--format=${LOG_FORMAT}`, `-n${limit}`, `--skip=${skip}`];
+  // A ref that starts with a dash would be read as an option (`--output=<file>` writes a file), so it never reaches git. The limit and
+  // skip are clamped: a page is a screenful, and a negative or fractional count is git's usage error rather than a history.
+  if (ref !== undefined && (ref.startsWith('-') || ref.includes('\0'))) {
+    throw new ReferencedError('git.error.refInvalid');
+  }
+  const pageSize = Math.min(Math.max(Math.trunc(limit), 1), MAIN_LIMITS.logPageMax);
+  const pageSkip = Math.max(Math.trunc(skip), 0);
+  // core.quotepath=off keeps accented file names as written; the default escapes them as octal and the panel would show the escape.
+  const args = ['-c', 'core.quotepath=off', 'log', '--topo-order', '--decorate=short', `--format=${LOG_FORMAT}`, `-n${pageSize}`, `--skip=${pageSkip}`];
   // One call for the whole page, files included. The alternative — a `git
   // show` per commit to find out what it touched — is fifty processes to draw
   // one screen, and the panel needs the files to say "you changed Home"
   // rather than just the subject line.
   if (withFiles) {
-    args.push('--name-status', ...DIFF_FLAGS);
+    // `--relative` reports paths from the project folder, and drops what a commit changed elsewhere in a larger repository.
+    args.push('--name-status', '--relative', ...DIFF_FLAGS);
   }
   if (ref) {
-    args.push(ref);
+    args.push(ref, '--');
   } else {
     args.push('--exclude=refs/stash', '--all');
   }
@@ -155,7 +171,7 @@ async function log(
   // `atEnd` is inferred from a short page, which costs nothing and is right
   // except when the history length is an exact multiple of the page size (one
   // extra empty fetch).
-  return { commits, atEnd: commits.length < limit };
+  return { commits, atEnd: commits.length < pageSize };
 }
 
 function parseNameStatus(stdout: string): FileChange[] {
@@ -188,51 +204,103 @@ export interface StatusFile {
   readonly status: string;
   readonly staged: boolean;
   readonly untracked: boolean;
+  /** What the file lists show (the Files panel's reading of the same two columns). */
+  readonly state: FileGitState;
 }
 
 /**
- * Everything changed right now, for the file picker — the whole list, with
- * what happened to each file. `git:info` keeps its own capped summary for the
- * chip; this is the one that has to be complete, because a file missing from
- * it is a file that silently cannot be committed.
+ * Reads `git status --porcelain=v1 -z` output: records are `XY path` separated by NUL, and a rename or copy is followed by one more
+ * record holding the old path. NUL-separated output is never quoted, so a path with spaces, accents, quotes or a leading dash arrives
+ * exactly as written on disk (the line form quotes and escapes such paths, which then cannot be passed back to git).
+ *
+ * Paths are reported from the repository root; `prefix` (the project's folder inside the repository, '' at the root) is removed so
+ * they are relative to the project, which is where every other command runs. `limit` bounds the list: past it the parse throws rather
+ * than returning a list with files silently missing.
  */
-async function status(git: Git, { projectPath }: { readonly projectPath: string }): Promise<StatusFile[]> {
-  const { stdout } = await git(projectPath, ['status', '--porcelain']);
+export function parseStatusRecords(stdout: string, prefix: string): StatusFile[] {
+  assert(prefix === '' || prefix.endsWith('/'), 'parseStatusRecords: a folder prefix ends with a slash');
   const files: StatusFile[] = [];
-  for (const line of stdout.split('\n')) {
-    if (!line.trim()) {
-      continue;
-    }
-    // Porcelain v1 is "XY path": two status columns, a space, then the path.
-    // Not trimmed before slicing — the first column is a space for changes
-    // that are only in the working tree, and trimming loses that distinction.
-    const code = line.slice(0, 2);
-    let entryPath = line.slice(3);
-    let from: string | undefined;
-    // "R  old -> new" — staged renames carry both names.
-    const arrow = entryPath.lastIndexOf(' -> ');
-    if (arrow !== -1) {
-      from = unquote(entryPath.slice(0, arrow));
-      entryPath = entryPath.slice(arrow + 4);
-    }
+  const relative = (entryPath: string): string => (prefix !== '' && entryPath.startsWith(prefix) ? entryPath.slice(prefix.length) : entryPath);
+  for (const { code, path: rootPath, from } of statusRecords(stdout)) {
     files.push({
-      path: unquote(entryPath),
-      from,
-      // The letter to show. `??` is git's "untracked", which to anyone who did
-      // not choose that spelling is simply a new file.
+      path: relative(rootPath),
+      from: from === undefined ? undefined : relative(from),
+      // The letter to show. `??` is git's "untracked", which to anyone who did not choose that spelling is simply a new file.
       status: code === '??' ? 'A' : code.trim().charAt(0) || 'M',
       staged: code.charAt(0) !== ' ' && code !== '??',
       untracked: code === '??',
+      state: fileGitStateOf(code),
     });
   }
   return files;
 }
 
-// Git quotes paths containing non-ASCII or control characters. Only the outer
-// quotes are undone here — a path that needed the full C-style unescaping is
-// rare enough that showing it slightly wrong beats getting the common case
-// wrong by hand-rolling an unescaper.
-const unquote = (text: string): string => (text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1) : text);
+// Both columns of every unmerged record.
+const CONFLICT_CODES: ReadonlySet<string> = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+
+/**
+ * The state one porcelain code shows as. The working tree's column wins over the index's, as in VS Code: a staged new
+ * file edited again reads as modified.
+ */
+export function fileGitStateOf(code: string): FileGitState {
+  assert(code.length === 2, 'fileGitStateOf: a porcelain code has two columns');
+  if (CONFLICT_CODES.has(code)) {
+    return 'conflicted';
+  }
+  if (code === '??') {
+    return 'untracked';
+  }
+  const letter = code.charAt(1) === ' ' ? code.charAt(0) : code.charAt(1);
+  switch (letter) {
+    case 'M':
+    case 'T':
+      return 'modified';
+    case 'D':
+      return 'deleted';
+    case 'R':
+      return 'renamed';
+    case 'A':
+    case 'C':
+      return 'added';
+    default:
+      throw new Error(`fileGitStateOf: git reported an unknown status "${code}"`);
+  }
+}
+
+export interface StatusRecord {
+  /** The two status columns, index then working tree, exactly as git wrote them. */
+  readonly code: string;
+  /** From the repository root; a folder (untracked or ignored) ends with a slash. */
+  readonly path: string;
+  /** The old path of a rename or copy. */
+  readonly from: string | undefined;
+}
+
+/** The records of `git status --porcelain=v1 -z`, one at a time. */
+export function* statusRecords(stdout: string): Generator<StatusRecord, void, undefined> {
+  const records = stdout.split('\0');
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index];
+    if (record === undefined || record.length < 4) {
+      continue; // The empty record after the final NUL.
+    }
+    // "XY path": two status columns, a space, then the path. Never trimmed: the first column is a space for working-tree-only changes.
+    const code = record.slice(0, 2);
+    const renamed = code.includes('R') || code.includes('C');
+    yield { code, path: record.slice(3), from: renamed ? records[++index] : undefined };
+  }
+}
+
+/**
+ * Everything changed right now, for the file picker — the whole list, with what happened to each file. `git:info` keeps its own capped
+ * summary for the chip; this is the one that has to be complete, because a file missing from it is a file that silently cannot be
+ * committed. Untracked folders are listed file by file for the same reason: the picker commits files, not folders.
+ */
+async function status(git: Git, { projectPath }: { readonly projectPath: string }): Promise<StatusFile[]> {
+  const prefix = await projectPrefix(git, projectPath);
+  const { stdout } = await git(projectPath, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']);
+  return parseStatusRecords(stdout, prefix);
+}
 
 export interface ProjectFile {
   readonly path: string;
@@ -254,21 +322,15 @@ export interface ProjectFile {
  * appear as changed in one place and clean in another.
  */
 async function allFiles(git: Git, { projectPath }: { readonly projectPath: string }): Promise<ProjectFile[]> {
-  const { stdout } = await git(projectPath, ['ls-files', '--cached', '--others', '--exclude-standard']);
+  const { stdout } = await git(projectPath, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
   const changed = new Map((await status(git, { projectPath })).map((entry) => [entry.path, entry]));
-  const paths = [
-    ...new Set(
-      stdout
-        .split('\n')
-        .map((line) => unquote(line.trim()))
-        .filter(Boolean),
-    ),
-  ];
+  const paths = [...new Set(stdout.split('\0').filter(Boolean))];
   // A deleted file is gone from the working tree, so ls-files still lists it
   // from the index — but a file deleted and staged is not listed at all, and
   // it is exactly the one somebody may want to find and put back.
+  const listed = new Set(paths);
   for (const [changedPath] of changed) {
-    if (!paths.includes(changedPath)) {
+    if (!listed.has(changedPath)) {
       paths.push(changedPath);
     }
   }
@@ -425,5 +487,112 @@ function describeFile(relPath: unknown): FileDescription {
 const describeFiles = <T extends { readonly path: string; readonly from?: string | undefined }>(
   files: readonly T[] | undefined,
 ): (T & FileDescription & { readonly from: string | undefined })[] => (files ?? []).map((file) => ({ ...file, ...describeFile(file.path), from: file.from }));
+
+/*
+ * Changed lines: how much work is uncommitted, for the reminder to commit (src/features/git/useGitSession.ts). It is the
+ * lines added plus the lines deleted across every file, however many files that is: a hundred lines in one file and in
+ * ten files are the same amount of work to lose.
+ *
+ * The count is a measure, never a record: a refresh reads a bounded amount (MAIN_LIMITS.changedLines*), so the number is
+ * a lower bound once a limit is hit. That is the right way to be wrong for a reminder that only asks "is it at least a
+ * few hundred": it can come late, never early.
+ */
+
+/**
+ * The lines in `git diff --numstat -z` output: records `added TAB deleted TAB path NUL`, with `-` for both counts of a binary
+ * file, which has no lines to count. Run with `--no-renames`, so no record carries a second path. A record of any other shape
+ * throws, since a wrong number is worse than none.
+ */
+export function parseNumstat(stdout: string): number {
+  let lines = 0;
+  for (const record of stdout.split('\0')) {
+    if (record === '') {
+      continue;
+    }
+    const match = /^(\d+|-)\t(\d+|-)\t./.exec(record);
+    const added = match?.[1];
+    const deleted = match?.[2];
+    if (added === undefined || deleted === undefined) {
+      throw new Error('Git returned an unreadable line count.');
+    }
+    if (added !== '-' && deleted !== '-') {
+      lines += Math.min(Number(added), MAIN_LIMITS.changedLinesMax) + Math.min(Number(deleted), MAIN_LIMITS.changedLinesMax);
+    }
+    if (lines >= MAIN_LIMITS.changedLinesMax) {
+      return MAIN_LIMITS.changedLinesMax;
+    }
+  }
+  assert(lines >= 0, 'parseNumstat: a count of lines is not negative');
+  return lines;
+}
+
+/** The lines in a new file's bytes: 0 for binary (any NUL byte), else its newline-ended lines plus a last line without a newline. */
+export function countTextLines(bytes: Uint8Array): number {
+  if (bytes.length === 0) {
+    return 0;
+  }
+  let lines = 0;
+  for (const byte of bytes) {
+    if (byte === 0) {
+      return 0;
+    }
+    if (byte === 10) {
+      lines += 1;
+    }
+  }
+  return bytes[bytes.length - 1] === 10 ? lines : lines + 1;
+}
+
+/**
+ * The lines of every uncommitted change in the project: tracked files against HEAD, staged or not (`born` says there is a
+ * HEAD; before the first commit the staged files count against nothing), plus the lines of new files git does not track
+ * yet. undefined means "not counted": the reminder then goes by time alone, since a failed count must never look like none.
+ */
+export async function readChangedLines(git: Git, projectPath: string, { born }: { readonly born: boolean }): Promise<number | undefined> {
+  try {
+    const flags = ['--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', '-z', '--', '.'];
+    const tracked = (await git(projectPath, born ? ['diff', 'HEAD', ...flags] : ['diff', '--cached', ...flags])).stdout;
+    const trackedLines = parseNumstat(tracked);
+    if (trackedLines >= MAIN_LIMITS.changedLinesMax) {
+      return MAIN_LIMITS.changedLinesMax;
+    }
+    const others = (await git(projectPath, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.'])).stdout;
+    const total =
+      trackedLines +
+      (await countNewFileLines(
+        projectPath,
+        others.split('\0').filter((file) => file !== ''),
+      ));
+    return Math.min(total, MAIN_LIMITS.changedLinesMax);
+  } catch {
+    return undefined;
+  }
+}
+
+async function countNewFileLines(projectPath: string, files: readonly string[]): Promise<number> {
+  let lines = 0;
+  let bytesLeft: number = MAIN_LIMITS.changedLinesBytesMax;
+  for (const file of files.slice(0, MAIN_LIMITS.changedLinesNewFilesMax)) {
+    if (bytesLeft <= 0) {
+      break;
+    }
+    const absolute = path.join(projectPath, file);
+    // A link or a folder is not a file of lines, and a link could lead outside the project.
+    if (!(await lstat(absolute)).isFile()) {
+      continue;
+    }
+    const handle = await open(absolute, 'r');
+    try {
+      const buffer = new Uint8Array(Math.min(MAIN_LIMITS.changedLinesFileBytesMax, bytesLeft));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      bytesLeft -= bytesRead;
+      lines += countTextLines(buffer.subarray(0, bytesRead));
+    } finally {
+      await handle.close();
+    }
+  }
+  assert(bytesLeft >= 0, 'countNewFileLines: no more bytes were read than allowed');
+  return lines;
+}
 
 export { allFiles, log, status, worktrees, parseNameStatus, describeFile, describeFiles };

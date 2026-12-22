@@ -12,6 +12,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { tooltipHost, useDelayedTooltip } from '../../ui/delayedTooltip';
+import FittedTooltip from '../../ui/FittedTooltip';
 import type { HTMLAttributes, KeyboardEvent, ReactNode, RefCallback, RefObject } from 'react';
 import useListReorder from '../../ui/useListReorder';
 import { DropLine } from '../../ui/DropLine';
@@ -34,7 +35,8 @@ import {
 } from '../../editor/conditionalValue';
 import { templateHoles, type TemplateHole } from '../../editor/bindings';
 import { FIELD_UNFOCUSED } from './fieldFocus';
-import ExprInput, { type ExprInputAPI } from '../../ui/ExprInput';
+import ExprInput, { type ExprInputAPI, type ExprInputProps } from '../../ui/ExprInput';
+import { useCssFieldChips } from '../../ui/cssFieldChips';
 import { isExpression } from './jsCheck';
 import { CodeInline, CodeTokens } from '../../ui/CodeBlock';
 import type { CodeLine, CodeToken } from '../../ui/codeHighlight';
@@ -42,11 +44,12 @@ import { declarationTokens, styleDeclarations } from './StyleEditor';
 import Dropdown from '../../ui/Dropdown';
 import { ValueChoiceSwitch, type ValueChoice } from './ValueChoices';
 import MultiSelect from '../../ui/MultiSelect';
-import { BracesIcon, BranchIcon, CloseIcon, CodeIcon, SyncIcon, CornerIcon, DragIcon, PlusIcon, TrashIcon, UnlinkIcon } from '../../ui/Icons';
+import { BranchIcon, CloseIcon, CodeIcon, SyncIcon, CornerIcon, DragIcon, PlusIcon, TrashIcon, UnlinkIcon } from '../../ui/Icons';
 import { BindHandle, FieldDataPicker } from './BindingEditors';
 import type { FieldPickerAt, InsertAPI } from './bindingTypes';
 import { BindField } from './propBindings';
 import { ConditionCodeBox, ConditionCodeToggle } from './ConditionCodeToggle';
+import RichPreview, { hasRichMarkup } from '../../ui/richPreview/RichPreview';
 import { appliedCode, CONTROLS_DECISION, decideConditionView, type ConditionView } from './conditionViewDecision';
 import {
   appliedAttr,
@@ -90,10 +93,12 @@ import {
 import type { Translator } from '../../../shared/properties/i18n/messageRef';
 import { dataPickerPosition } from './dataPickerPosition';
 import { reportCodeCleared } from './codeCleared';
+import { toastTicket } from '../../ui/toastRelevance';
 import { FieldTypeIcon } from './FieldTypeIcon';
 import { RowPopup } from './LoopRows';
 import type { RichContext } from './RichContent';
 import './conditionalValue.css';
+import { CodeBraceButton, CodeBraceMark } from '../../ui/CodeBraceButton';
 
 const EDITOR_HEIGHT_PX_MAX = 640;
 // Wide enough for a property, an operator and its values on one line; it slides left over the canvas to fit.
@@ -128,7 +133,7 @@ export function ConditionalBadge({ label, tone }: { readonly label?: string; rea
   return (
     <span
       className={`conditional-badge${tone === 'computed' ? ' conditional-badge-computed' : ''}`}
-      title={label === undefined ? translate('props.conditional.value') : label}
+      data-tooltip={label === undefined ? translate('props.conditional.value') : label}
     >
       <BranchIcon size={11} />
       {label ?? translate('props.conditional.chip')}
@@ -146,20 +151,12 @@ export function ComputedField(props: { readonly code: string; readonly onEditCod
   const translate = useTranslate();
   return (
     <div className="conditional-field conditional-computed-field">
-      <span className="conditional-chip conditional-chip-computed" title={translate('props.conditional.computedTitle')}>
+      <span className="conditional-chip conditional-chip-computed" data-tooltip={translate('props.conditional.computedTitle')}>
         <BranchIcon size={11} />
         {translate('props.conditional.computed')}
       </span>
       <CodeInline text={props.code} language="typescript" className="conditional-computed-code" />
-      <button
-        type="button"
-        className="prop-expr-toggle conditional-computed-toggle"
-        aria-label={translate('props.condition.writeCode')}
-        title={translate('props.condition.writeCode')}
-        onClick={props.onEditCode}
-      >
-        <BracesIcon size={12} />
-      </button>
+      <CodeBraceButton className="conditional-computed-toggle" label={translate('props.condition.writeCode')} onClick={props.onEditCode} />
     </div>
   );
 }
@@ -187,7 +184,13 @@ export function ConditionalField(props: ConditionalFieldProps) {
         <BranchIcon size={11} />
         {translate('props.conditional.chip')}
       </button>
-      <button type="button" className="conditional-summary" title={translate('props.conditional.edit')} onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="conditional-summary"
+        data-tooltip={translate('props.conditional.edit')}
+        aria-label={translate('props.conditional.edit')}
+        onClick={() => setOpen(true)}
+      >
         <ConditionalSummary model={presentedModel(props.model)} catalog={catalog} language={props.language} />
       </button>
       {open && (
@@ -236,7 +239,7 @@ export function ResultWords({ result, language }: { readonly result: Conditional
   if (result.kind === 'fallback') {
     // The first value that is set: each value as it reads, the operator between them muted.
     return (
-      <span className="conditional-fallback" title={resultWords(result)}>
+      <span className="conditional-fallback" data-tooltip={resultWords(result)}>
         {result.operands.map((operand, index) => (
           <span key={index} className="conditional-fallback-operand">
             {index > 0 && <span className="conditional-fallback-operator">{result.operator}</span>}
@@ -260,6 +263,11 @@ function ValueWords({ result, language }: { readonly result: ValueResult; readon
         <code className="code-inline conditional-text conditional-css">
           <CodeTokens line={declarationTokens(result.text)} />
         </code>
+      ) : hasRichMarkup(result.text) ? (
+        // Words holding markup read as they do on the page, not as their tags.
+        <span className="conditional-text">
+          <RichPreview source={result.text} />
+        </span>
       ) : (
         <span className="conditional-text">{result.text}</span>
       );
@@ -283,12 +291,12 @@ function ValueWords({ result, language }: { readonly result: ValueResult; readon
 
 // A template's words with its values as purple chips between them. In a
 // style attribute the words are highlighted as one line of declarations, a
-// value standing in as a number, so `${maxWidth}ch` colours `ch` as a unit.
+// value standing in as a number, so `${maxWidth}ch` colors `ch` as a unit.
 function TemplateWords({ parts, language }: { readonly parts: readonly TemplatePart[]; readonly language: ValueLanguage }) {
   const runs =
     language === 'css' ? highlightedRuns(parts) : parts.map((part) => (part.kind === 'text' ? { kind: 'text' as const, line: [{ text: part.text }] } : part));
   return (
-    <code className={`code-inline conditional-text${language === 'css' ? ' conditional-css' : ''}`} title={resultWords({ kind: 'template', parts })}>
+    <code className={`code-inline conditional-text${language === 'css' ? ' conditional-css' : ''}`} data-tooltip={resultWords({ kind: 'template', parts })}>
       {runs.map((run, index) =>
         run.kind === 'text' ? (
           <CodeTokens key={index} line={run.line} />
@@ -305,7 +313,7 @@ function TemplateWords({ parts, language }: { readonly parts: readonly TemplateP
 type Run = { readonly kind: 'text'; readonly line: CodeLine } | { readonly kind: 'reference'; readonly path: string };
 
 // The template tokenized whole (each value a run of zeros as long as its
-// name), then cut back into its parts, so a word's colour knows what is
+// name), then cut back into its parts, so a word's color knows what is
 // beside it.
 function highlightedRuns(parts: readonly TemplatePart[]): readonly Run[] {
   const stand = parts.map((part) => (part.kind === 'text' ? part.text : '0'.repeat(Math.max(part.path.length, 1))));
@@ -458,8 +466,10 @@ export function ConditionalEditor(props: ConditionalEditorProps) {
     written.current = true;
     const before = latest.current.value;
     const onApply = latest.current.onApply;
+    // Taken before the write, so the write is the one edit the notice explains (toastRelevance.ts).
+    const ticket = toastTicket();
     onApply(undefined);
-    reportCodeCleared(translate, () => onApply(before));
+    reportCodeCleared(translate, ticket, () => onApply(before));
     props.onClose();
   };
   return (
@@ -478,7 +488,7 @@ export function ConditionalEditor(props: ConditionalEditorProps) {
             type="button"
             className="loop-settings-remove"
             aria-label={translate('props.conditional.remove')}
-            title={translate('props.conditional.remove')}
+            data-tooltip={translate('props.conditional.remove')}
             onClick={unlink}
           >
             <UnlinkIcon size={12} />
@@ -870,7 +880,7 @@ export function LockedConditionLine(props: { readonly code: string; readonly onR
       subject={
         <span
           className={`conditional-code-condition${open === undefined ? '' : ' is-editable'}`}
-          title={props.code}
+          data-tooltip={props.code}
           {...(open === undefined
             ? {}
             : {
@@ -886,11 +896,7 @@ export function LockedConditionLine(props: { readonly code: string; readonly onR
         >
           {chip}
           <CodeInline text={props.code.replace(/\s+/g, ' ')} language="typescript" className="conditional-code-condition-code" />
-          {open !== undefined && (
-            <span className="prop-expr-toggle conditional-code-condition-edit" aria-hidden="true">
-              <BracesIcon size={12} />
-            </span>
-          )}
+          {open !== undefined && <CodeBraceMark className="conditional-code-condition-edit" />}
         </span>
       }
       operator={undefined}
@@ -936,7 +942,7 @@ export function GroupHeading(props: {
           <span className="conditional-phrase">{translate('props.conditional.groupPhrase')}</span>
         </>
       )}
-      <button type="button" className="loop-settings-remove" aria-label={removeLabel} title={removeLabel} onClick={props.onRemove}>
+      <button type="button" className="loop-settings-remove" aria-label={removeLabel} data-tooltip={removeLabel} onClick={props.onRemove}>
         <TrashIcon size={12} />
       </button>
     </div>
@@ -964,7 +970,7 @@ export function ConditionLine(props: {
           type="button"
           className="loop-settings-remove"
           aria-label={translate('props.conditional.removeCondition')}
-          title={translate('props.conditional.removeCondition')}
+          data-tooltip={translate('props.conditional.removeCondition')}
           onClick={props.onRemove}
         >
           <CloseIcon size={12} />
@@ -1007,16 +1013,16 @@ export function PlainerSuggestion(props: { readonly why: string; readonly words:
       </button>
       {rowTip.value !== undefined &&
         createPortal(
-          <div className="rail-tooltip below" role="tooltip" style={rowTip.value}>
+          <FittedTooltip role="tooltip" anchor={rowTip.value}>
             {props.why}
-          </div>,
+          </FittedTooltip>,
           tooltipHost(undefined),
         )}
       {switchTip.value !== undefined &&
         createPortal(
-          <div className="rail-tooltip below" role="tooltip" style={switchTip.value}>
+          <FittedTooltip role="tooltip" anchor={switchTip.value}>
             {tip}
-          </div>,
+          </FittedTooltip>,
           tooltipHost(undefined),
         )}
     </div>
@@ -1185,7 +1191,7 @@ export function ResultField(props: {
         {props.language === 'css' && isPlainResult(result) ? (
           // Declarations, highlighted as the style attribute's CSS editor
           // highlights them, with each `${name}` drawn as a purple chip.
-          <ExprInput
+          <CssBodyInput
             value={bodyOfResult(result)}
             syncValue={bodyOfResult(result)}
             syntax={styleDeclarations}
@@ -1263,6 +1269,18 @@ export function ResultField(props: {
 }
 
 // "↳ Value [Show | Hide | Required]": a branch value picked from icon choices, laid out as the typed value's row is.
+// A style branch's declarations, with the CSS chips the style attribute's own editor draws
+// beside the purple `${name}` chips.
+function CssBodyInput(props: ExprInputProps) {
+  const codeChips = useCssFieldChips();
+  return (
+    <>
+      <ExprInput {...props} extensions={codeChips.extension} />
+      {codeChips.overlay}
+    </>
+  );
+}
+
 function ChoiceResult(props: {
   readonly label: string;
   readonly result: ConditionalResult;

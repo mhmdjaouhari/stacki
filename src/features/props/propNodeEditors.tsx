@@ -1,19 +1,26 @@
+import type { RefCallback } from 'react';
+import { useGrowingSlice } from '../../ui/growingSlice';
 import { useTranslate } from '../../lib/i18n/useTranslate';
+import { ErrorToast } from '../../ui/ErrorToast';
 import Popup from '../../ui/Popup';
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { ImportDecl, MapNode } from '../../../shared/page/pageNode';
 import type { LoopReadInput } from '../../editor/loopQueryRead';
 import type { TreeNode } from '../../editor/dataSuggest';
 import type { SourcePickerData } from './LoopSourcePicker';
 import LoopSettings, { type LoopListOption, type LoopSettingsProps } from './LoopSettings';
+import { LoopThenRow } from './LoopThenRow';
 import type { RichContext } from './RichContent';
 import type { FieldPosition, SourceContext } from './propBindings';
 import { assert } from '../../../shared/core/assert';
-import { LIMITS } from '../../../shared/core/limits';
+import type { MessageKey } from '../../../shared/properties/i18n/messageRef';
+import { splitDestructuredHead } from '../../editor/loopBindings';
+import { LIMITS, PLATFORM_LIMITS } from '../../../shared/core/limits';
 import { HTML_TAGS } from '../../editor/elementSchemas';
 import { dataTree, listsOnly } from '../../editor/dataSuggest';
 import ExprInput from '../../ui/ExprInput';
 import { SourceEditButton } from './propBindings';
+import PropTip from '../../ui/PropTip';
 import { elementIcon, astroAssetIcon, LayoutIcon, ElementComponentIcon, CodeIcon, TagIcon } from '../../ui/Icons';
 
 export interface Rename {
@@ -38,6 +45,8 @@ interface MapEditorProps {
 export interface TagOption {
   readonly name: string;
   readonly kind?: string;
+  /** Resolves when typed in full, but is not suggested: a layout hidden from search (componentAccess.ts). */
+  readonly unlisted?: boolean;
 }
 export interface TagFieldProps {
   readonly tag: string;
@@ -49,21 +58,32 @@ const noLabelActivation = (event: React.MouseEvent<HTMLLabelElement>) => event.p
 // `items.filter(i => i.on).map((item, index) => (` into friendly fields.
 // The data part is any expression, so filtered/sorted collections still fit;
 // the single parameter may be bare — `items.map(item => (` — the way a
-// one-argument arrow is often written. Only destructured params or non-arrow
-// callbacks fall back to code.
-export function parseMapHead(head: string) {
+// one-argument arrow is often written, or a flat destructuring —
+// `work.map(({ data, id }) => (` — which AI-built pages write for a content
+// collection; it has no one item name (`item` is undefined) and the pattern is
+// kept as written. A nested pattern or a non-arrow callback falls back to code.
+export function parseMapHead(head: string): { readonly data: string; readonly item: string | undefined; readonly index: string } | undefined {
   assert(head.length <= LIMITS.nodeValueCharsMax, 'MapEditor: head limit exceeded');
   const match = String(head)
     .trim()
     .match(/^([\s\S]+?)\.map\(\s*(?:\(\s*([\w$]+)\s*(?:,\s*([\w$]+)\s*)?\)|([\w$]+))\s*=>\s*\($/);
-  if (!match?.[1]) {
-    return undefined;
+  if (match?.[1]) {
+    const item = match[2] || match[4];
+    return item ? { data: match[1].trim(), item, index: match[3] || '' } : undefined;
   }
-  const item = match[2] || match[4];
-  if (!item) {
-    return undefined;
+  const destructured = splitDestructuredHead(head);
+  return destructured === undefined ? undefined : { data: destructured.data, item: undefined, index: destructured.index };
+}
+
+/** Why a loop head is edited as code only, as the message that says it. */
+export function customLoopReason(node: Pick<MapNode, 'head' | 'bodyParts'>): MessageKey {
+  if (node.bodyParts !== undefined) {
+    return 'props.map.why.statements';
   }
-  return { data: match[1].trim(), item, index: match[3] || '' };
+  if (/\.map\(\s*\(?\s*\{[\s\S]*\}[\s\S]*=>/.test(node.head)) {
+    return 'props.map.why.nestedPattern';
+  }
+  return 'props.map.why.shape';
 }
 
 // The renames a new head makes: the item or index renamed with the list kept,
@@ -127,6 +147,8 @@ export function MapEditor(props: MapEditorProps) {
             <CodeIcon size={12} className="prop-label-icon" />
             {translate('props.map.code')}
           </span>
+          {/* Why the controls are not offered: a tip on the label, never a paragraph in the panel. */}
+          {!splittable && <PropTip text={translate(customLoopReason(node))} />}
         </label>
         <ExprInput
           value={draft}
@@ -139,24 +161,12 @@ export function MapEditor(props: MapEditorProps) {
           onCommit={commitCode}
         />
       </div>
-      {problem !== undefined && (
-        <div className="prop-field-note problem" role="alert">
-          {problem}
-        </div>
-      )}
+      <LoopThenRow tail={node.tail} />
+      <ErrorToast message={problem} />
     </>
   );
   // The Code field goes inside the settings, so their Details come after it.
-  return splittable ? (
-    <MapListSettings props={props}>{code}</MapListSettings>
-  ) : (
-    <>
-      <div className="props-field" style={{ marginTop: 8, fontSize: 11, color: 'var(--text-faint)' }}>
-        {translate('props.map.customLoop')}
-      </div>
-      {code}
-    </>
-  );
+  return splittable ? <MapListSettings props={props}>{code}</MapListSettings> : <>{code}</>;
 }
 
 // Tag switcher for plain elements: free text with a suggestion list of
@@ -222,7 +232,6 @@ function useTagModel({ tag, options }: TagFieldProps) {
             const bp = right.name.toLowerCase().startsWith(ql) ? 0 : 1;
             return ap - bp || left.name.length - right.name.length;
           })
-          .slice(0, 12)
       : [];
 
   useLayoutEffect(() => {
@@ -336,9 +345,25 @@ export function TagField(props: TagFieldProps) {
   return <TagFieldView state={state} />;
 }
 
+// Tag and component matches drawn at first, and added each time the list nears its end.
+const TAG_MATCHES_BATCH = 100;
+
 function TagFieldView({ state }: { readonly state: ReturnType<typeof useTagField> }) {
   const translate = useTranslate();
   const { draft, setFocused, highlight, setHighlight, popupPos: popupPosition, wrapRef, inputRef, draftRef, updateDraft, matches, commit, onKeyDown } = state;
+  const slice = useGrowingSlice(draft, matches.length, TAG_MATCHES_BATCH);
+  const { rootRef, sentinelRef, reveal } = slice;
+  // The sentinel is a child of the popup, which is what scrolls.
+  const attachSentinel = useCallback<RefCallback<HTMLDivElement>>(
+    (element) => {
+      if (element?.parentElement) {
+        rootRef(element.parentElement);
+      }
+      sentinelRef(element);
+    },
+    [rootRef, sentinelRef],
+  );
+  useEffect(() => reveal(highlight + 1), [reveal, highlight]);
   return (
     <div className="props-field" ref={wrapRef}>
       <label onClick={noLabelActivation}>
@@ -373,7 +398,7 @@ function TagFieldView({ state }: { readonly state: ReturnType<typeof useTagField
           className="dd-popup class-suggest"
           style={{ left: popupPosition.left, top: popupPosition.top, width: popupPosition.width }}
         >
-          {matches.map((option, i) => (
+          {matches.slice(0, slice.shown).map((option, i) => (
             <div
               key={option.name}
               className={`dd-option ${i === highlight ? 'highlight' : ''}`}
@@ -388,6 +413,7 @@ function TagFieldView({ state }: { readonly state: ReturnType<typeof useTagField
               <span className="dd-option-label">{option.name}</span>
             </div>
           ))}
+          {slice.more && <div ref={attachSentinel} aria-hidden="true" />}
         </Popup>
       )}
     </div>
@@ -438,7 +464,7 @@ function MapListSettings({ props, children }: { readonly props: MapEditorProps; 
 
 // Lists the page already holds — props, constants, an outer loop item's lists
 // — for the Source menu. Collections are offered by the catalog instead.
-const PAGE_LISTS_MAX = 100;
+const PAGE_LISTS_MAX = PLATFORM_LIMITS.arrayLengthMax;
 
 export function pageLists(tree: readonly TreeNode[]): readonly LoopListOption[] {
   const out: LoopListOption[] = [];

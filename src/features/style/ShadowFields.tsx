@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import DragSlider from './components/DragSlider';
+import DragSlider from '../../ui/DragSlider';
 import ColorSwatch from './components/ColorSwatch';
 import useScrub from './components/useScrub';
 import VariableConnect from './VariableConnect';
@@ -9,6 +9,7 @@ import { useLiveColor } from './model/liveColor';
 import { sliderLength, useLengthUnit } from './model/lengthUnit';
 import { projectDefaultUnit } from '../../../shared/properties/lengthUnit';
 import { useTranslate } from '../../lib/i18n/useTranslate';
+import { commitInPlace } from './model/commitStyleInPlace';
 
 // Shared building blocks for the shadow editors (text-shadow + box-shadow): a labelled
 // length row (drag slider + number field) and the full-width popup modal. Both editors
@@ -179,11 +180,11 @@ function useDebouncedLive(onLive: (value: string) => void) {
   return { cancel, liveNow, live };
 }
 
-// Enter commits by blurring; an arrow key steps the number under the caret and
+// Enter commits and keeps the focus; an arrow key steps the number under the caret and
 // writes it straight into the input. Returns the stepped text, if any.
 function stepShadowKey(event: KeyboardEvent<HTMLInputElement>): string | undefined {
   if (event.key === 'Enter') {
-    event.currentTarget.blur();
+    commitInPlace(event.currentTarget);
     return undefined;
   }
   const stepped = handleArrowStep(event);
@@ -272,9 +273,9 @@ export function ShadowLength({
 //
 // A drag in the picker writes to the canvas, not to the model this row reads —
 // the model is rebuilt from the stylesheets, and rebuilding it per pointer move
-// would be absurd. So the row shows the colour it last emitted until the model
+// would be absurd. So the row shows the color it last emitted until the model
 // catches up: otherwise the page moves under the pointer while the swatch and
-// the number sit on the colour the drag started from (see liveColor.ts).
+// the number sit on the color the drag started from (see liveColor.ts).
 export function ShadowColorRow({ color, busy, onChange }: { color: string; busy: boolean; onChange: (color: string, live: boolean) => void }) {
   const translate = useTranslate();
   const [shown, noteLive] = useLiveColor(color);

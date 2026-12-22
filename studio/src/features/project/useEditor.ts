@@ -20,7 +20,10 @@ import type { Project } from './projectClient';
 import { useDocument } from '../collaboration/useDocument';
 import type { Session } from '../auth/useSession';
 import { usePreview } from '../preview/usePreview';
+import { useSectionFailureNotice } from '../preview/useSectionFailureNotice';
 import { componentImport } from '../source/imports';
+import { getStudioRole } from '../roles/roleStore';
+import { clientActionRefusal } from '../roles/clientEditorGate';
 import { flatten, parsePage, type TreeAction } from '../source/source';
 export function useEditor(
   project: Project,
@@ -55,6 +58,7 @@ export function useEditor(
     (id, occurrence) => enter('', id === '0' && nodes[0]?.id === 'layout' ? 'layout' : 'n' + id, occurrence),
   );
   useLiveText(file, source, nodes, preview);
+  useSectionFailureNotice(open, active);
   useComponentExit(file, previewFile, document, preview, open, report);
   useLiveNumericStyles(file, parsed, project, preview);
   useCursorPresence(document, previewFile, preview, session);
@@ -67,13 +71,21 @@ export function useEditor(
   useFollow(followTarget, document?.ready ?? false, preview, select);
   // A delete or a duplicate shows on the canvas at once (electron/preload/framePendingDelete.ts and
   // framePendingInsert.ts); the server's rendering confirms it, and a refused action takes it back.
+  // Each names the source it was planned over (base), so a rendering from before it keeps it shown.
   function action(value: TreeAction) {
+    // What the role may not do is refused before the canvas shows it (the server refuses it too).
+    const refusal = clientActionRefusal(getStudioRole(), file, source, value);
+    if (refusal !== undefined) {
+      report(refusal);
+      return;
+    }
+    const base = document?.sourceStamp();
     if (value.kind === 'delete') {
-      preview.send({ type: 'avb:hide-pending', path: pathFor(value.node) });
+      preview.send({ type: 'avb:hide-pending', path: pathFor(value.node), base });
     } else if (value.kind === 'duplicate') {
       const insert = planCanvasClone(nodes, value.node, pathFor);
       if (insert !== undefined) {
-        preview.send({ type: 'avb:optimistic-insert', insert });
+        preview.send({ type: 'avb:optimistic-insert', insert, base });
       }
     }
     void document?.action(value).catch(report);
@@ -82,8 +94,13 @@ export function useEditor(
   // A reorder shows on the canvas at once (electron/preload/frameMove.ts); the page the
   // server renders confirms it, and an action that is not sent or is refused takes it back.
   function move(value: TreeAction, canvasMove: CanvasMove | undefined) {
+    const refusal = clientActionRefusal(getStudioRole(), file, source, value);
+    if (refusal !== undefined) {
+      report(refusal);
+      return;
+    }
     if (canvasMove !== undefined) {
-      preview.send({ type: 'avb:optimistic-move', move: canvasMove });
+      preview.send({ type: 'avb:optimistic-move', move: canvasMove, base: document?.sourceStamp() });
     }
     const pending = document?.action(value) ?? Promise.resolve(false);
     void pending.then(
@@ -117,7 +134,7 @@ export function useEditor(
     move,
     openComponent: enter,
     insert: (componentFile: string, location?: DropLocation) =>
-      insertComponent(project, file, { parsed, selected, send: preview.send }, action, componentFile, location),
+      insertComponent(project, file, { parsed, selected, send: preview.send, base: document?.sourceStamp() }, action, componentFile, location),
     editable: !!parsed?.editable,
   };
 }
@@ -149,7 +166,12 @@ function usePauseReadiness(saved: boolean, setCanPause: ((safe: boolean) => void
 function insertComponent(
   project: Project,
   file: string,
-  context: { readonly parsed: ReturnType<typeof parsePage> | undefined; readonly selected: string; readonly send: (message: unknown) => void },
+  context: {
+    readonly parsed: ReturnType<typeof parsePage> | undefined;
+    readonly selected: string;
+    readonly send: (message: unknown) => void;
+    readonly base: string | undefined;
+  },
   action: (value: TreeAction) => void,
   componentFile: string,
   location?: DropLocation,
@@ -163,7 +185,7 @@ function insertComponent(
   // A labelled block stands in on the canvas until the component renders (framePendingInsert.ts).
   const standIn = planCanvasInsert(parsed.model.nodes, place, { kind: 'component', name: component.name, props: {} }, pathFor);
   if (standIn !== undefined) {
-    send({ type: 'avb:optimistic-insert', insert: standIn });
+    send({ type: 'avb:optimistic-insert', insert: standIn, base: context.base });
   }
   action({
     kind: 'insert',

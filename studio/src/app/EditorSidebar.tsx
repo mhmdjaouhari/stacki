@@ -51,6 +51,7 @@ export function EditorSidebar({ panel, close, props, model, openCode, showNaviga
           refresh={refresh}
           error={report}
           collection={false}
+          document={document}
         />
       )}
       {panel === 'components' && <ComponentsSidebar props={props} model={model} showNavigator={showNavigator} />}

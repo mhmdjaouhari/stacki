@@ -152,6 +152,52 @@ const contentsAnchor = (element: Element): Rect => {
   };
 };
 
+// Elements looked through for one that shows; past it the copy counts as shown.
+const SHOWN_ELEMENTS_CHECKED_MAX = 200;
+const UNPAINTED_TAGS: ReadonlySet<string> = new Set(['TEMPLATE', 'SCRIPT', 'STYLE', 'LINK', 'META']);
+
+// Whether a copy has a box and paints nothing: every element of it, and every element inside those, computes to
+// `visibility: hidden` (a child may turn itself visible again). Stacked tab panels hold their inactive copies
+// this way, each exactly where the active one is drawn, so an outline of the hidden Heading read as an outline of
+// the other panel's. `display: none` has no box to mislead with.
+const paintsNothing = (nodes: readonly Node[]): boolean => {
+  const pending: Element[] = [];
+  const queue = (element: Element): void => {
+    if (element.isConnected && !UNPAINTED_TAGS.has(element.tagName)) {
+      pending.push(element);
+    }
+  };
+  for (const node of nodes) {
+    if (isElement(node)) {
+      queue(node);
+    }
+  }
+  if (pending.length === 0) {
+    // Words alone take their parent's visibility.
+    const parent = nodes.find((node) => node.isConnected && node.nodeType === 3)?.parentElement ?? undefined;
+    return parent !== undefined && window.getComputedStyle(parent).visibility === 'hidden';
+  }
+  for (let index = 0; index < pending.length; index += 1) {
+    const element = pending[index];
+    if (element === undefined || index >= SHOWN_ELEMENTS_CHECKED_MAX) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility !== 'hidden') {
+      return false;
+    }
+    for (const child of Array.from(element.children).slice(0, SHOWN_ELEMENTS_CHECKED_MAX)) {
+      queue(child);
+    }
+  }
+  return true;
+};
+
+// The copy's box, marked when it paints nothing. The box stays in the list, so the copies keep their numbers.
+const shownAs = (rect: Rect, nodes: readonly Node[]): Rect => (paintsNothing(nodes) ? { ...rect, hidden: true } : rect);
+
+// The box of a copy that has none: drawn nowhere, counted all the same.
+const hiddenCopy = (): Rect => ({ x: 0, y: 0, w: 0, h: 0, hidden: true });
+
 export const rectsForPath = (nodePath: string): Rect[] | undefined => {
   // A ::before or ::after layer (shared/page/pseudoPath.ts) is measured on its element.
   const pseudo = splitPseudoPath(nodePath);
@@ -164,22 +210,30 @@ export const rectsForPath = (nodePath: string): Rect[] | undefined => {
     const tagged = elementsWithPath(nodePath);
     const places = placesOf(tagged);
     if (places.length) {
-      return places.map((place) => place.rect);
+      return places.map((place) => shownAs(place.rect, [place.el]));
     }
     // A text run in an inline run has neither markers nor a tag (inlineText.ts).
     const inline = rectsForInlineText(nodePath);
     return inline.length ? inline : (rectsFromDescendants(nodePath) ?? collapsedRects(nodePath, tagged));
   }
   const out: Rect[] = [];
+  let measured = 0;
   for (const run of runs) {
     let acc: Box | undefined = undefined;
     for (const node of run) {
       acc = addNode(acc, node);
     }
     if (acc) {
-      out.push(toRect(acc));
+      out.push(shownAs(toRect(acc), run));
+      measured += 1;
+    } else {
+      // A copy with no box at all (`display: none`, a campus filter hiding every campus but one) keeps its place in the list
+      // as a hidden box: a click and a hover number copies by run (occurrenceOf), so dropping it shifted every later copy's
+      // outline onto the copy before it.
+      out.push(hiddenCopy());
     }
   }
+  assert(out.length === runs.length, 'rectsForPath: one box per copy, so copy numbers match the runs');
   // A single node can still be many elements on the page — see PATH_ATTR:
   // a split paragraph's original element covers only its last line, and
   // the rest of it lives in clones. Union every tagged piece back into one
@@ -189,12 +243,13 @@ export const rectsForPath = (nodePath: string): Rect[] | undefined => {
     const acc = boxOfRun(nodePath, runs[0] || [], runs.length);
     // Nothing measurable: fall through to the children (see below).
     if (acc) {
-      return [toRect(acc)];
+      return [shownAs(toRect(acc), [...(runs[0] ?? []), ...elementsWithPath(nodePath)])];
     }
   }
-  if (out.length) {
+  if (measured > 0) {
     return out;
   }
+  out.length = 0;
   // Every run measured nothing, yet the node may well be on screen: a page
   // script can replace the recorded nodes outright (a marquee that clones its
   // track, a slider that rebuilds slides). The tag survives on the clones, so

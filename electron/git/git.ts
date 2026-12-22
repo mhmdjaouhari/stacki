@@ -9,7 +9,16 @@ export interface GitResult {
   readonly stderr?: string;
 }
 
-export type Git = (projectPath: string, args: readonly string[]) => Promise<GitResult>;
+/**
+ * What a caller may ask of one git run: a longer wait (a commit's hooks, a push), or room for output whose size the
+ * caller already knows (a file's blob, sized by ls-tree). Everything else is the runner's decision.
+ */
+export interface GitRunOptions {
+  readonly timeout?: number;
+  readonly maxBuffer?: number;
+}
+
+export type Git = (projectPath: string, args: readonly string[], options?: GitRunOptions) => Promise<GitResult>;
 
 const stderrOf = (error: unknown): string | undefined => {
   const stderr = toRecord(error)?.['stderr'];

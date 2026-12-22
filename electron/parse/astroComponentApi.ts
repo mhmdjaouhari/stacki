@@ -5,6 +5,7 @@ import type { RenderTag } from './astroParserTypes';
 import { VOID_ELEMENTS, required } from './astroAttrs';
 import { skipStringOrComment } from './astroScan';
 import { frontmatterOf } from './astroFence';
+import { identifierMentionSource } from '../../shared/page/identifierMention';
 
 // The slot a use of `Astro.slots` is about, and the const it was read into.
 //
@@ -174,7 +175,7 @@ function dynamicTagLiterals(frontmatter: string, name: string): string[] {
   if (alias) {
     return [alias.tag];
   }
-  const decl = frontmatter.match(new RegExp(`\\b(?:const|let|var)\\s+${name}\\s*=\\s*([^;\\n]+)`));
+  const decl = frontmatter.match(new RegExp(`\\b(?:const|let|var)\\s+${identifierMentionSource(name)}\\s*=\\s*([^;\\n]+)`));
   if (!decl) {
     return [];
   }
@@ -191,7 +192,9 @@ function dynamicTagLiterals(frontmatter: string, name: string): string[] {
     return [];
   }
   // `const Tag = tag` — the default sits in the destructure or its own const.
-  const viaDefault = frontmatter.match(new RegExp(`\\b${ident[1]}\\s*=\\s*["'\`]([A-Za-z][\\w-]*)["'\`]`));
+  const viaDefault = frontmatter.match(
+    new RegExp(`${identifierMentionSource(required(ident[1], 'Dynamic tag name capture'))}\\s*=\\s*["'\`]([A-Za-z][\\w-]*)["'\`]`),
+  );
   return viaDefault ? [required(viaDefault[1], 'Dynamic tag default capture')] : [];
 }
 
@@ -213,6 +216,46 @@ function destructuredTag(frontmatter: string, name: string): { prop: string; tag
 // scanning forward from its `{`: a rest element is always last, and looking
 // forward tripped over any `}` in front of it (`containerAttrs = {}, ...rest`).
 // The optional `: Type` covers an annotated destructure.
+// Whether the template sets an element's HTML from a value (`set:html={body}`): such a component takes a run of HTML
+// children through that prop, as a slot takes them, which is what lets it offer rich text editing.
+export function rendersHtml(source: string): boolean {
+  const fm = frontmatterOf(source);
+  const body = withoutComments(source).slice(fm ? fm.length : 0);
+  return /\sset:html\s*=\s*\{/.test(body);
+}
+
+// The props whose value the template sets as HTML (`set:html={body}` where `body` comes from Astro.props): an instance
+// writes that HTML as the prop's text, which rich text editing can edit when it is a literal.
+export function htmlPropsOf(source: string): string[] {
+  const fm = frontmatterOf(source);
+  const body = withoutComments(source).slice(fm ? fm.length : 0);
+  const destructured = propsDestructureOf(source);
+  const names = new Set<string>();
+  for (const match of body.matchAll(/\sset:html\s*=\s*\{\s*([A-Za-z_$][\w$]*)\s*\}/g)) {
+    const prop = destructuredProp(destructured, match[1] ?? '');
+    if (prop) {
+      names.add(prop);
+    }
+  }
+  return [...names];
+}
+
+/** The destructure of Astro.props in a component's frontmatter (`title, body = "", html: content`), or ''. */
+export function propsDestructureOf(source: string): string {
+  const fm = frontmatterOf(source);
+  return /const\s*\{([^}]*)\}\s*=\s*Astro\.props/.exec(fm ? fm.code : '')?.[1] ?? '';
+}
+
+/** The prop a template name reads through the destructure: `body`, `body = ""` or `html: body` all read a prop. */
+export function destructuredProp(destructured: string, name: string): string | undefined {
+  if (!/^[A-Za-z_$][\w$]*$/.test(name)) {
+    return undefined;
+  }
+  const entry = destructured.split(',').find((part) => new RegExp(`(?:^|:)\\s*${identifierMentionSource(name)}\\s*(?:=|$)`).test(part.trim()));
+  const prop = entry?.split(':')[0]?.split('=')[0]?.trim();
+  return prop === undefined || prop === '' ? undefined : prop;
+}
+
 export function forwardsRest(source: string): boolean {
   return /\.\.\.\s*\w+\s*\}\s*(?::[^=]+)?=\s*Astro\.props/.test(source);
 }
@@ -238,7 +281,7 @@ export function rootTag(source: string): RenderTag | undefined {
   if (alias) {
     return alias;
   }
-  const decl = frontmatter.match(new RegExp(`\\b(?:const|let|var)\\s+${name}\\s*=\\s*([^;\\n]+)`));
+  const decl = frontmatter.match(new RegExp(`\\b(?:const|let|var)\\s+${identifierMentionSource(name)}\\s*=\\s*([^;\\n]+)`));
   if (!decl) {
     return undefined;
   }
@@ -248,7 +291,7 @@ export function rootTag(source: string): RenderTag | undefined {
   const ident = expr.match(/^([A-Za-z_$][\w$]*)$/);
   if (ident) {
     const prop = required(ident[1], 'Dynamic tag prop capture');
-    const dflt = frontmatter.match(new RegExp(`\\b${prop}\\s*=\\s*["'\`]([A-Za-z][\\w-]*)["'\`]`));
+    const dflt = frontmatter.match(new RegExp(`${identifierMentionSource(prop)}\\s*=\\s*["'\`]([A-Za-z][\\w-]*)["'\`]`));
     return dflt ? { prop, tag: required(dflt[1], 'Root tag default capture').toLowerCase() } : { prop };
   }
   // `const Tag = isLink ? "a" : "button"` — it's one of these, and which
@@ -281,7 +324,7 @@ export function rootComponent(source: string): string | undefined {
   if (destructuredTag(frontmatter, name)) {
     return undefined;
   }
-  if (frontmatter.match(new RegExp(`\\b(?:const|let|var)\\s+${name}\\s*=\\s*([^;\\n]+)`))) {
+  if (frontmatter.match(new RegExp(`\\b(?:const|let|var)\\s+${identifierMentionSource(name)}\\s*=\\s*([^;\\n]+)`))) {
     return undefined;
   }
   return name;
@@ -367,14 +410,43 @@ export function defaultSlotInline(source: string): boolean {
 }
 
 // Extracts the tag from `interface Props extends HTMLAttributes<"button">`
-// so the UI can offer that element's built-in attributes (type, disabled, …).
+// so the UI can offer that element's built-in attributes (type, disabled, …)
+// and check an instance's attribute names against it. HTMLAttributes may sit
+// anywhere in the extends list (`extends Base, HTMLAttributes<"img">`, as
+// Stacki's attributes prop writes it), or anywhere in a `type Props` alias's
+// intersection. The tag-less `astroHTML.JSX.HTMLAttributes` names no tag.
 export function parseExtendsTag(source: string): string | undefined {
   const frontmatter = frontmatterOf(source)?.code ?? '';
-  const match = frontmatter.match(new RegExp('interface\\s+Props\\s+extends\\s+(?:astroHTML\\.JSX\\' + '.)?HTMLAttributes\\s*<\\s*[\'"](\\w+)[\'"]\\s*>', ''));
-  if (match) {
-    return required(match[1], 'Extended HTML tag capture');
+  const tagOf = (typing: string): string | undefined => {
+    const match = /\b(?:astroHTML\.JSX\.)?HTMLAttributes\s*<\s*['"]([a-z][a-z0-9]*)['"]\s*>/.exec(typing);
+    return match ? required(match[1], 'Extended HTML tag capture') : undefined;
+  };
+  // The extends list runs to the interface's `{`; a list never holds one, though a generic's `<…>` may.
+  const extended = /\binterface\s+Props\s+extends\s+([^{]*)\{/.exec(frontmatter);
+  if (extended) {
+    return tagOf(required(extended[1], 'Extends list capture'));
   }
-  // The same thing as an intersection: `type Props = HTMLAttributes<'button'> & { label: string }`.
-  const intersected = frontmatter.match(/type\s+Props\s*=\s*(?:astroHTML\.JSX\.)?HTMLAttributes\s*<\s*['"](\w+)['"]\s*>\s*&/);
-  return intersected ? required(intersected[1], 'Intersected HTML tag capture') : undefined;
+  // In an alias only a top-level intersection member counts: `{ attrs: HTMLAttributes<"div"> }` is a prop, not the Props' attributes.
+  const aliased = /\btype\s+Props\s*=/.exec(frontmatter);
+  return aliased ? tagOf(topLevelText(frontmatter.slice(aliased.index + aliased[0].length))) : undefined;
+}
+
+// A type's text with the insides of its `{}`, `()` and `[]` blanked, up to the
+// `;` or line that ends it at the top level. One pass over at most the text.
+function topLevelText(text: string): string {
+  let depth = 0;
+  let out = '';
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index] ?? '';
+    if ('{(['.includes(character)) {
+      depth++;
+    } else if ('})]'.includes(character)) {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0 && (character === ';' || (character === '\n' && /^\n[A-Za-z]/.test(text.slice(index, index + 2))))) {
+      return out;
+    } else if (depth === 0) {
+      out += character;
+    }
+  }
+  return out;
 }

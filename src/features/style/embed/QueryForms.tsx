@@ -3,8 +3,11 @@ import { useTranslate } from '../../../lib/i18n/useTranslate';
 import { check as centralCheck, chevronDown as centralChevronDown } from '../../../ui/central/centralGeometry';
 import type { InlineChip, InlineCodeView } from './useInlineTarget';
 import { InlineBranchEditor, InlineBranchPicker } from './InlineBranchEditor';
+import { useDraftOverSource } from './useDraftOverSource';
 import { CodeBlock } from '../../../ui/CodeBlock';
 import Popup from '../../../ui/Popup';
+import TipAnchor from '../../../ui/TipAnchor';
+import { reportErrorToast } from '../../../ui/errorNotices';
 // Media and container queries — picking one, adding and editing it — and the
 // style card's CSS code view (EmbedEditor.tsx).
 
@@ -42,6 +45,7 @@ import type { PreviewProp } from '../connectFieldHelpers';
 import { usePanelLayer } from './editorModel';
 import { type SourceOption, type SelectorSuggestion } from './LayoutRows';
 import { useHighlightInView, queryModes, type QuerySuggestion, type QueryComboProps } from './SelectorPicker';
+import type { SourcePinView } from './usePinnedSource';
 
 export function QueryCombo(props: QueryComboProps) {
   const { draft, setDraft, onSubmit, onCancel, suggestions, ariaLabel } = props;
@@ -265,6 +269,9 @@ export function AddQueryForm({
       write(custom.query, custom.existingKey);
     } else if (custom.kind === 'raw') {
       onAdd(custom.query, canNest ? mode : 'wrap');
+    } else if (custom.kind === 'invalid') {
+      // The field already wears the error look; the reason is one toast per commit, never a line under the field.
+      reportErrorToast(customPreview(custom, translate));
     }
   };
   const onListKey = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -291,22 +298,24 @@ export function AddQueryForm({
   return (
     <div className="embed-editor_add-query is-suggested">
       <div className="embed-editor_add-query-controls">
-        <SegmentedControl
-          className="embed-editor_add-query-mode"
-          options={queryModes(translate)}
-          value={canNest ? mode : 'wrap'}
-          onChange={setMode}
-          ariaLabel={translate('styleModel.embed.query.howToAdd')}
-          disabled={!canNest}
-          widthMode="hug"
-        />
+        {/* Why nesting is off is the control's tooltip: a line under the row would shift the panel when a selection changes. */}
+        <TipAnchor text={canNest ? undefined : translate('styleModel.embed.query.pickToNest')}>
+          <SegmentedControl
+            className="embed-editor_add-query-mode"
+            options={queryModes(translate)}
+            value={canNest ? mode : 'wrap'}
+            onChange={setMode}
+            ariaLabel={translate('styleModel.embed.query.howToAdd')}
+            disabled={!canNest}
+            widthMode="hug"
+          />
+        </TipAnchor>
         <div className="embed-editor_add-query-actions">
           <button type="button" className="u-button is-ghost is-small" onClick={onCancel}>
             {translate('ui.cancel')}
           </button>
         </div>
       </div>
-      {!canNest ? <p className="embed-editor_add-query-note">{translate('styleModel.embed.query.pickToNest')}</p> : undefined}
       <SegmentedControl
         className="embed-editor_add-query-direction"
         options={directionOptions}
@@ -374,13 +383,13 @@ export function AddQueryForm({
             }
           }}
         />
-        <button type="button" className="u-button is-primary is-small" onClick={addCustom} disabled={custom.kind !== 'width' && custom.kind !== 'raw'}>
-          {translate('styleModel.embed.query.add')}
-        </button>
+        {/* What Add will do is the button's tooltip, so the form keeps its height as the text changes. */}
+        <TipAnchor text={custom.kind === 'width' || custom.kind === 'raw' ? customPreview(custom, translate) : undefined}>
+          <button type="button" className="u-button is-primary is-small" onClick={addCustom} disabled={custom.kind !== 'width' && custom.kind !== 'raw'}>
+            {translate('styleModel.embed.query.add')}
+          </button>
+        </TipAnchor>
       </div>
-      <p className={custom.kind === 'invalid' ? 'embed-editor_aq-preview is-invalid' : 'embed-editor_aq-preview'} role="status" aria-live="polite">
-        {customPreview(custom, translate)}
-      </p>
     </div>
   );
 }
@@ -451,7 +460,7 @@ export function EditQueryForm({
   return (
     <div className="embed-editor_add-query is-rename">
       <div className="embed-editor_add-query-controls">
-        <span className="embed-editor_add-query-count" title={translate('styleModel.embed.query.blocksIn', { count: uses, source: sourceLabel })}>
+        <span className="embed-editor_add-query-count" data-tooltip={translate('styleModel.embed.query.blocksIn', { count: uses, source: sourceLabel })}>
           {translate('styleModel.embed.query.blocksIn', { count: uses, source: sourceLabel })}
         </span>
         <div className="embed-editor_add-query-actions">
@@ -599,16 +608,10 @@ export function EditableCssRule({
   // so a change to one is not an edit of this rule. A save writes the rule alone.
   const chain = ruleChainText(rule.node);
   const sourceCss = chain.text;
-  const [draft, setDraft] = useState(sourceCss);
-  const attemptedDraftRef = useRef<string | undefined>(undefined);
-  const previousSourceRef = useRef(sourceCss);
-
   // External style-panel edits replace a clean draft, while text currently being
   // authored stays untouched. After our own autosave, draft already equals sourceCss.
-  useEffect(() => {
-    setDraft((current) => (current === previousSourceRef.current ? sourceCss : current));
-    previousSourceRef.current = sourceCss;
-  }, [sourceCss]);
+  const [draft, setDraft] = useDraftOverSource(sourceCss);
+  const attemptedDraftRef = useRef<string | undefined>(undefined);
 
   // A short pause is the commit boundary. Busy saves serialize naturally: if a
   // newer draft arrives during one write, busy clearing schedules that latest text.
@@ -675,7 +678,7 @@ export function CssCodeHeader({ open, sourceLabel, onToggle }: { readonly open: 
     >
       <span className="embed-editor_css-code-title">{translate('styleModel.embed.query.codeTitle')}</span>
       {sourceLabel ? (
-        <span className="embed-editor_css-code-source" title={sourceLabel}>
+        <span className="embed-editor_css-code-source" data-tooltip={sourceLabel}>
           {sourceLabel}
         </span>
       ) : undefined}
@@ -773,6 +776,8 @@ export type StyleCardProps = {
   sourceValue: string;
   sourceOptions: SourceOption[];
   onSourceChange: (value: string) => void;
+  /** The pinned style location, where the host has one (usePinnedSource.ts); absent draws no pins. */
+  sourcePin?: SourcePinView | undefined;
   sourceNote: string | undefined;
   nativeStyleName: string | undefined;
   /** Still fetching embeds — show a spinner in place of the source picker. */

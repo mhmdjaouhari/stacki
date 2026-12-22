@@ -10,7 +10,7 @@ import VariableConnect from './VariableConnect';
 import { SpacingFill, useSpacingBox } from './SpacingBox';
 import { handleArrowStep } from './model/numberStep';
 import type { ResolvedProp } from './model/resolved';
-import { commitInPlace } from './model/commitInPlace';
+import { commitInPlace } from './model/commitStyleInPlace';
 import { displayText, keepImportant, parseImportant, withImportant } from './model/styleDisplay';
 import { CloseIcon, RelativeIcon, AbsoluteIcon, FixedIcon, StickyIcon } from './PositionIcons';
 import { type SetProp, type ClearProp, type LiveSetProp, type Read, type Props, SegmentedIconControl, floatSegments, clearSegments } from './PositionSegments';
@@ -211,7 +211,7 @@ function stepLiveFieldKey(event: ReactKeyboardEvent<HTMLInputElement>): string |
 
 // ─────────────────────────── Position dropdown ───────────────────────────
 
-const POSITION_PRESETS: ReadonlyArray<{ value: string; label: string; icon: ReactNode }> = [
+export const POSITION_PRESETS: ReadonlyArray<{ value: string; label: string; icon: ReactNode }> = [
   // The labels are the CSS position keywords, which designers read untranslated.
   { value: 'static', label: 'Static', icon: <CloseIcon /> }, // i18n-ignore: CSS keyword.
   { value: 'relative', label: 'Relative', icon: <RelativeIcon /> }, // i18n-ignore: CSS keyword.
@@ -459,7 +459,7 @@ function InsetPresets({ read, busy, setProp, clearProp }: Props) {
           aria-checked={current === preset.value}
           className={`embed-editor_inset-preset ${current === preset.value ? 'is-selected' : ''}`}
           disabled={busy}
-          title={translate(preset.labelKey)}
+          data-tooltip={translate(preset.labelKey)}
           aria-label={translate(preset.labelKey)}
           onClick={() => apply(preset)}
         >

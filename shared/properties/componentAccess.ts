@@ -13,23 +13,25 @@
 //
 // Hiding stops ADDING, nothing else: a hidden component already on a page stays there,
 // stays editable and still shows in the Navigator, and copying, pasting or duplicating
-// markup that holds one is allowed because the component is already on the page. Only
-// the insert surfaces (the palette's search and grid, the Components panel and the
-// server's insert action) consult these rules. They never touch settings access.
+// markup that holds one is allowed because the component is already on the page. What a
+// rule takes away depends on who holds it (`componentOffer`): an admin loses the component
+// from search but keeps it in the Components panel to add by hand; every other role loses
+// it from every place that adds, and Studio's server refuses it. Rules never touch settings access.
 //
 // A rule whose path no longer exists is kept, shown as "missing" in the Roles tab and
 // ignored by resolution, so restoring the component or folder restores the rule.
 import { assert } from '../core/assert';
 import { record, text } from '../core/boundary';
+import { LIMITS, PLATFORM_LIMITS } from '../core/limits';
 import { toArray } from '../core/record';
 
 export const COMPONENT_ACCESS_LIMITS = {
-  /** Rules one role stores. A folder rule covers any number of components, so this is generous. */
-  rulesMax: 1024,
-  /** A project-relative component or folder path. */
-  pathCharsMax: 512,
-  /** Folders deep a component can sit; resolution walks this many ancestors at most. */
-  pathDepthMax: 32,
+  /** Rules one role stores: one per component or folder the project has, however many (AGENTS.md rule 11). */
+  rulesMax: PLATFORM_LIMITS.arrayLengthMax,
+  /** A project-relative component or folder path: the platform's path limit. */
+  pathCharsMax: LIMITS.ipcPathCharsMax,
+  /** Folders deep a component can sit: each level takes at least one character of the path. */
+  pathDepthMax: LIMITS.ipcPathCharsMax,
 } as const satisfies Record<string, number>;
 
 /** Thrown when an edit would leave a role with more rules than the bound: an expected refusal, not a bug. */
@@ -72,13 +74,10 @@ export type ComponentTarget = { readonly kind: 'component' | 'folder'; readonly 
 export function parseComponentPath(input: unknown): string {
   const raw = text(input).replaceAll('\\', '/');
   const path = raw.replace(/^\/+/, '').replace(/\/+$/, '');
-  if (path.length === 0 || path.length > COMPONENT_ACCESS_LIMITS.pathCharsMax) {
-    throw new Error(`A component path is 1 to ${COMPONENT_ACCESS_LIMITS.pathCharsMax} characters`);
+  if (path.length === 0) {
+    throw new Error('A component path is not empty');
   }
   const segments = path.split('/');
-  if (segments.length > COMPONENT_ACCESS_LIMITS.pathDepthMax) {
-    throw new Error(`A component path is at most ${COMPONENT_ACCESS_LIMITS.pathDepthMax} folders deep`);
-  }
   for (const segment of segments) {
     if (segment === '' || segment === '.' || segment === '..') {
       throw new Error(`"${path}" is not a project path`);
@@ -103,9 +102,6 @@ export function parseComponentRules(input: unknown): readonly ComponentRule[] {
   const items = toArray(input);
   if (items === undefined) {
     throw new Error('Component rules must be a list');
-  }
-  if (items.length > COMPONENT_ACCESS_LIMITS.rulesMax) {
-    throw new Error(`A role has at most ${COMPONENT_ACCESS_LIMITS.rulesMax} component rules`);
   }
   const keyed = new Map<string, ComponentRule>();
   for (const item of items) {
@@ -152,7 +148,6 @@ export function storedComponentRule(rule: ComponentRule): Readonly<Record<string
 
 /** Builds the lookup for `rules`. */
 export function componentAccessIndex(rules: readonly ComponentRule[]): ComponentAccessIndex {
-  assert(rules.length <= COMPONENT_ACCESS_LIMITS.rulesMax, 'Component rules are bounded');
   const components = new Map<string, ComponentRuleEffect>();
   const folders = new Map<string, ComponentRuleEffect>();
   for (const rule of rules) {
@@ -186,7 +181,7 @@ function resolveInFolders(index: ComponentAccessIndex, path: string): ComponentR
   const segments = path.split('/');
   assert(segments.length <= COMPONENT_ACCESS_LIMITS.pathDepthMax + 1, 'A path is within the depth bound');
   // The deepest folder first: the most specific rule wins.
-  for (let depth = Math.min(segments.length - 1, COMPONENT_ACCESS_LIMITS.pathDepthMax); depth >= 1; depth -= 1) {
+  for (let depth = segments.length - 1; depth >= 1; depth -= 1) {
     const folder = segments.slice(0, depth).join('/');
     const effect = index.folders.get(folder);
     if (effect !== undefined) {
@@ -200,7 +195,7 @@ function stateOf(effect: ComponentRuleEffect): ComponentState {
   return effect === 'hide' ? 'hidden' : 'visible';
 }
 
-/** The question every insert surface asks: may a role holding `rules` add the component in `file`? */
+/** Whether `rules` leave the component in `file` shown, whoever holds them. What a role is then offered is `componentOffer`. */
 export function componentVisible(rules: readonly ComponentRule[], file: string): boolean {
   if (rules.length === 0) {
     return true;
@@ -208,17 +203,82 @@ export function componentVisible(rules: readonly ComponentRule[], file: string):
   return resolveComponent(componentAccessIndex(rules), file).state === 'visible';
 }
 
+// What a hidden component means to whoever holds the rules. This is the one rule every list, search and
+// add guard reads (Desktop, Studio's browser and Studio's server), so no surface can answer it for itself.
+
+/** Who is asking: the two things about a role (shared/properties/projectRoles.ts, `RoleView`) the rule reads. */
+export interface ComponentViewer {
+  readonly isAdmin: boolean;
+  readonly componentRules: readonly ComponentRule[];
+}
+
 /**
- * A predicate for filtering many components: the index is built once. With no rules it is the
- * identity, so a project that restricts nothing pays nothing.
+ * How a place offers components. `browse` is a list a person reads through and picks from by hand (the
+ * Components panel and its own filter box, a layout dropdown). `search` finds something to add from what
+ * is typed or asked for (the insert palette, which every canvas "+" opens, and the Tag field's suggestions).
  */
-export function componentVisibility(rules: readonly ComponentRule[]): (file: string | undefined) => boolean {
-  if (rules.length === 0) {
-    return () => true;
+export type ComponentSurface = 'browse' | 'search';
+
+/**
+ * How one viewer is offered one component: `everywhere` when no rule hides it; `browse-only` when a rule
+ * hides it from an admin, who keeps it by hand but is not shown it in search; `nowhere` when a rule hides
+ * it from anyone else, who may then not add it by any route.
+ */
+export type ComponentOffer = 'everywhere' | 'browse-only' | 'nowhere';
+
+/** Whether an offer reaches a surface. */
+export function offeredOn(offer: ComponentOffer, surface: ComponentSurface): boolean {
+  switch (offer) {
+    case 'everywhere':
+      return true;
+    case 'browse-only':
+      return surface === 'browse';
+    case 'nowhere':
+      return false;
+    default: {
+      const exhaustive: never = offer;
+      return exhaustive;
+    }
   }
-  const index = componentAccessIndex(rules);
-  // A component with no file of the project's (a package's) has nothing to hide by: it stays available.
-  return (file) => file === undefined || resolveComponent(index, file).state === 'visible';
+}
+
+/**
+ * A reader of `viewer`'s offers for many components: the index is built once, and with no rules nothing is
+ * looked up. A component with no file of the project's (a package's) has nothing to hide by.
+ */
+export function componentOffers(viewer: ComponentViewer): (file: string | undefined) => ComponentOffer {
+  if (viewer.componentRules.length === 0) {
+    return () => 'everywhere';
+  }
+  const index = componentAccessIndex(viewer.componentRules);
+  const hidden: ComponentOffer = viewer.isAdmin ? 'browse-only' : 'nowhere';
+  return (file) => (file === undefined || resolveComponent(index, file).state === 'visible' ? 'everywhere' : hidden);
+}
+
+/** How `viewer` is offered the component in `file`. */
+export function componentOffer(viewer: ComponentViewer, file: string | undefined): ComponentOffer {
+  return componentOffers(viewer)(file);
+}
+
+/** The question every add guard asks: may `viewer` add the component in `file` by any route at all? */
+export function componentAddable(viewer: ComponentViewer, file: string | undefined): boolean {
+  return componentOffer(viewer, file) !== 'nowhere';
+}
+
+/** The items `surface` lists for `viewer`, in their order; `fileOf` names an item's file. With no rules it is the same list. */
+export function offeredComponents<T>(
+  viewer: ComponentViewer,
+  surface: ComponentSurface,
+  items: readonly T[],
+  fileOf: (item: T) => string | undefined,
+): readonly T[] {
+  if (viewer.componentRules.length === 0) {
+    return items;
+  }
+  const offer = componentOffers(viewer);
+  const kept = items.filter((item) => offeredOn(offer(fileOf(item)), surface));
+  assert(kept.length <= items.length, 'Filtering never adds components');
+  return kept;
 }
 
 /**
@@ -245,22 +305,11 @@ export function componentRuleFile(component: {
   return [base, folder, `${component.name}.astro`].filter((part) => part !== '').join('/');
 }
 
-/** The items a role may add: those whose component file no rule hides. `fileOf` names an item's file. */
-export function visibleComponents<T>(rules: readonly ComponentRule[], items: readonly T[], fileOf: (item: T) => string | undefined): readonly T[] {
-  if (rules.length === 0) {
-    return items;
-  }
-  const visible = componentVisibility(rules);
-  const kept = items.filter((item) => visible(fileOf(item)));
-  assert(kept.length <= items.length, 'Filtering never adds components');
-  return kept;
-}
-
 /**
  * The rules after setting `target` to `state`, with the fewest rules that say so. A component keeps
  * no rule when its folders already give it that state. A folder sets everything under it: the rules
  * below it are dropped, since "hide this folder" must mean all of it; then the folder keeps a rule
- * only when the folders above it differ. Throws when the result would pass the rule bound.
+ * only when the folders above it differ.
  */
 export function setComponentState(rules: readonly ComponentRule[], target: ComponentTarget, state: ComponentState): readonly ComponentRule[] {
   assert(target.path.length > 0, 'A target names a path');
@@ -268,9 +317,6 @@ export function setComponentState(rules: readonly ComponentRule[], target: Compo
   const inherited = inheritedState(componentAccessIndex(kept.filter((rule) => rule.kind === 'folder')), target.path).state;
   const next =
     inherited === state ? kept : [...kept, { kind: target.kind, path: target.path, effect: state === 'hidden' ? ('hide' as const) : ('show' as const) }];
-  if (next.length > COMPONENT_ACCESS_LIMITS.rulesMax) {
-    throw new ComponentRulesBoundError(`A role has at most ${COMPONENT_ACCESS_LIMITS.rulesMax} component rules`);
-  }
   assert(resolveTarget(next, target) === state, 'The target now has the state asked for');
   return next;
 }
@@ -331,7 +377,6 @@ function renamedRule(rule: ComponentRule, from: ComponentTarget, target: string)
 
 /** Rules whose path matches no scanned component: a component rule naming no file, a folder rule holding none. */
 export function missingComponentRules(rules: readonly ComponentRule[], files: readonly string[]): readonly ComponentRule[] {
-  assert(rules.length <= COMPONENT_ACCESS_LIMITS.rulesMax, 'Component rules are bounded');
   if (rules.length === 0) {
     return rules;
   }
@@ -339,7 +384,7 @@ export function missingComponentRules(rules: readonly ComponentRule[], files: re
   const folders = new Set<string>();
   for (const file of files) {
     const segments = file.split('/');
-    for (let depth = 1; depth < Math.min(segments.length, COMPONENT_ACCESS_LIMITS.pathDepthMax + 1); depth += 1) {
+    for (let depth = 1; depth < segments.length; depth += 1) {
       folders.add(segments.slice(0, depth).join('/'));
     }
   }

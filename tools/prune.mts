@@ -49,7 +49,14 @@ const GONE: readonly (readonly [RegExp, string])[] = [
   [/^studio\/docs\/releases\.md$/, 'docs for removed tooling'],
 ];
 
+// Studio's assemble reads every language catalog from this folder rather than from the
+// inventory (studio/scripts/catalogBundle.ts, CATALOG_ROOT), so the whole folder stays.
+const CATALOG_ROOT = 'shared/properties/i18n/messages/';
+
 function reason(file: string): string | undefined {
+  if (file.startsWith(CATALOG_ROOT)) {
+    return undefined;
+  }
   if (/^(?:src|shared|electron)\//.test(file)) {
     if (!vendored.has(file)) {
       return 'desktop-only source';

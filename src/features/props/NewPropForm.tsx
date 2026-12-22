@@ -18,6 +18,7 @@
 // the instance's list field, `{}` toggle and all: code the list cannot show is
 // written as typed (PropDeclaration.defaultExpression).
 
+import { ErrorToast } from '../../ui/ErrorToast';
 import { useState } from 'react';
 import { useTranslate } from '../../lib/i18n/useTranslate';
 import type { Translator } from '../../../shared/properties/i18n/messageRef';
@@ -27,17 +28,17 @@ import CodeTextField from './CodeTextField';
 import { attributeLanguage } from '../../ui/attributeLanguage';
 import AssetField from '../../ui/AssetField';
 import Dropdown from '../../ui/Dropdown';
+import { ResetLabel } from '../../ui/ResetLabel';
 import { assert } from '../../../shared/core/assert';
 import ListField from './ListField';
 import { CodeTypeField, ItemFieldsEditor, ListDefaultField, PropertyFlagsFields, type PropertyFlags } from './PropertySections';
 import { arrayItems, arrayText, itemsHoldCode } from './arrayValue';
 import type { ItemFieldDeclaration } from '../../editor/itemFields';
 import { LIST_STARTER_FIELDS, listSettingsProblem } from '../../editor/listPropType';
-import { imageDefaultOf } from '../../editor/imagePropDefault';
+import { imageDefaultChoice, imageDefaultOf } from '../../editor/imagePropDefault';
 import { itemValuesOf } from './listItemShape';
 import {
   attributeDefaultsProblem,
-  DECLARATION_LIMITS,
   defaultCode,
   numberSettingsProblem,
   optionsProblem,
@@ -58,7 +59,7 @@ import {
   type NewPropHost,
   type NewPropSeed,
 } from './newPropModel';
-import SegSwitch from './SegSwitch';
+import SegSwitch from '../../ui/SegSwitch';
 import { classListLocal } from './classListProp';
 import './loopSettings.css';
 
@@ -77,7 +78,7 @@ export default function NewPropForm(props: NewPropFormProps) {
     <div className="loop-bind-dialog loop-property-settings new-prop-form" role="dialog" aria-label={translate('props.newProp.form.settings')}>
       <div className="loop-property-head">
         <span className="loop-bind-title">{translate('props.newProp.form.settings')}</span>
-        <button type="button" className="loop-settings-remove" aria-label={translate('ui.close')} title={translate('ui.close')} onClick={props.onCancel}>
+        <button type="button" className="loop-settings-remove" aria-label={translate('ui.close')} data-tooltip={translate('ui.close')} onClick={props.onCancel}>
           <CloseIcon size={12} />
         </button>
       </div>
@@ -97,7 +98,7 @@ export default function NewPropForm(props: NewPropFormProps) {
           }}
         />
       </label>
-      {form.nameProblem !== undefined && <div className="loop-bind-problem">{form.nameProblem}</div>}
+      <ErrorToast message={name.trim() === '' ? undefined : form.nameProblem} />
       <label className="loop-bind-name top">
         <span className="loop-settings-editor-label">{translate('props.newProp.form.tooltip')}</span>
         <AutoTextarea
@@ -130,19 +131,31 @@ export default function NewPropForm(props: NewPropFormProps) {
         <ListDefaultField fields={form.listFields} code={form.listItems} projectPath={props.host.projectPath} onChange={form.setListItems} />
       ) : (
         <div className="loop-property-default">
-          <div className="loop-bind-title">{translate('props.newProp.form.defaultKind', { kind: translate(KIND_TITLE_KEYS[kind]) })}</div>
+          <DefaultTitle form={form} label={translate('props.newProp.form.defaultKind', { kind: translate(KIND_TITLE_KEYS[kind]) })} />
           <DefaultEditor form={form} host={props.host} />
         </div>
       )}
-      {problem !== undefined && form.nameProblem === undefined && <div className="loop-bind-problem">{problem}</div>}
+      <ErrorToast message={form.nameProblem === undefined && name.trim() !== '' ? problem : undefined} />
       <div className="loop-bind-actions">
         <button type="button" className="loop-bind-button" onClick={props.onCancel}>
           {translate('ui.cancel')}
         </button>
-        <button type="button" className="loop-bind-button primary" disabled={problem !== undefined || created} onClick={form.create}>
+        <button type="button" className="loop-bind-button primary" disabled={problem !== undefined || created} data-tooltip={problem} onClick={form.create}>
           {translate('props.newProp.form.create')}
         </button>
       </div>
+    </div>
+  );
+}
+
+// The title of the default. An image's is a label that clears it once set, as a field's blue label resets its value (ResetLabel).
+function DefaultTitle({ form, label }: { readonly form: FormState; readonly label: string }) {
+  if (form.kind !== 'image') {
+    return <div className="loop-bind-title">{label}</div>;
+  }
+  return (
+    <div className="loop-bind-title">
+      <ResetLabel label={label} active={form.image.trim() !== ''} onReset={() => form.setImage('')} />
     </div>
   );
 }
@@ -292,7 +305,8 @@ function settingsProblem(declaration: PropDeclaration, translate: Translator): s
     case 'list':
       return listSettingsProblem(declaration.list, translate);
     case 'image': {
-      const image = imageDefaultOf(declaration.image, translate);
+      // An empty default is valid: the prop is optional, or required of each instance.
+      const image = imageDefaultChoice(declaration.image, translate);
       return image.ok ? undefined : image.error;
     }
     case 'boolean':
@@ -323,8 +337,6 @@ function KindSettings({ form }: { readonly form: FormState }) {
           <ListField
             value={arrayText(form.options.map((option) => ({ text: option, quote: '"' })))}
             itemsMin={1}
-            itemsMax={DECLARATION_LIMITS.optionsMax}
-            valueCharsMax={DECLARATION_LIMITS.optionsMax * DECLARATION_LIMITS.optionCharsMax}
             onChange={(text) => form.setOptions(optionWords(text))}
           />
         </div>
@@ -462,7 +474,7 @@ export function NumberSettingsEditor(props: { readonly settings: NumberSettings;
   );
 }
 
-// A default's value is code when its attribute's is (`sizes`, `onclick`): coloured as that, in the field it was.
+// A default's value is code when its attribute's is (`sizes`, `onclick`): colored as that, in the field it was.
 function AttributeDefaultValue(props: {
   readonly name: string;
   readonly value: string;
@@ -518,7 +530,7 @@ export function AttributeDefaultsEditor(props: {
             type="button"
             className="loop-settings-remove"
             aria-label={translate('props.newProp.form.removeAttribute')}
-            title={translate('ui.remove')}
+            data-tooltip={translate('ui.remove')}
             onClick={() => onChange(defaults.filter((_, at) => at !== index))}
           >
             <TrashIcon size={12} />

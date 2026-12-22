@@ -2,9 +2,10 @@ import { parsePageOrder } from './pageOrder';
 import { COMPONENT_SOURCE_FILE, parseComponentSources } from './componentSources';
 import { validateGuidePreferences } from './guidePreferences';
 import { parsePublishSource } from '../properties/publishConfig';
+import { parseDestinationsSource } from './publishDestinations';
 // Only these reviewed project files are exposed through the metadata transport.
 import { object, optional, record, text, boolean } from '../core/boundary';
-import { parseComponentDefaults, DEFAULT_LIMITS } from './componentDefaults';
+import { parseComponentDefaults } from './componentDefaults';
 import type { Result } from '../core/result';
 import { parseStyleKeepList } from './styleKeepList';
 import { PROJECT_FOLDERS_FILE, parseProjectFolders } from './projectFolders';
@@ -14,18 +15,26 @@ import { AUDIT_IGNORES_FILE, parseAuditIgnores } from './auditIgnores';
 import { BREAKPOINTS_FILE, parseBreakpointsSource } from './projectBreakpoints';
 import { BREAKPOINT_SYNC_FILE, parseBreakpointSyncSource } from './breakpointSyncRecord';
 import { VARIABLE_VISIBILITY_FILE, parseVariableVisibilitySource } from './variableVisibility';
+import { COMPONENT_CANVAS_FILE, parseComponentCanvasSource } from './componentCanvas';
+import { CMS_VIEWS_FILE } from './cmsViews';
+import { parseCmsViewsSource } from './cmsViewsParse';
+import { FORMATTING_FILE, parseFormattingSource } from './formatting/formattingSetting';
 
 export const METADATA_FILES = {
   audits: AUDIT_IGNORES_FILE,
   breakpoints: BREAKPOINTS_FILE,
   breakpointSync: BREAKPOINT_SYNC_FILE,
+  cmsViews: CMS_VIEWS_FILE,
+  componentCanvas: COMPONENT_CANVAS_FILE,
   componentSources: COMPONENT_SOURCE_FILE,
   components: '.stacki/components.json',
   folders: PROJECT_FOLDERS_FILE,
+  formatting: FORMATTING_FILE,
   guide: '.stacki/guide.json',
   instructions: INSTRUCTIONS_FILE,
   pages: '.stacki/pages.json',
   publish: '.stacki/publish.json',
+  publishDestinations: '.stacki/publish-destinations.json',
   roles: ROLES_FILE,
   styles: '.stacki/styles.json',
   variables: VARIABLE_VISIBILITY_FILE,
@@ -35,21 +44,24 @@ export interface MetadataFile {
   readonly source?: string;
 }
 export function metadataKind(input: unknown): MetadataKind {
-  if (input === 'componentSources') {
+  if (input === 'componentSources' || input === 'componentCanvas') {
     return input;
   }
   if (
     input === 'components' ||
     input === 'guide' ||
     input === 'publish' ||
+    input === 'publishDestinations' ||
     input === 'pages' ||
     input === 'styles' ||
     input === 'folders' ||
+    input === 'formatting' ||
     input === 'roles' ||
     input === 'instructions' ||
     input === 'audits' ||
     input === 'breakpoints' ||
     input === 'breakpointSync' ||
+    input === 'cmsViews' ||
     input === 'variables'
   ) {
     return input;
@@ -57,11 +69,9 @@ export function metadataKind(input: unknown): MetadataKind {
   throw new Error('Unknown project metadata file');
 }
 export function metadataSource(input: unknown): string {
-  const source = text(input);
-  if (source.length > DEFAULT_LIMITS.sourceCharsMax) {
-    throw new Error('Project metadata exceeds 256 KiB');
-  }
-  return source;
+  // A metadata file is the user's own project data: any length one string holds is read (AGENTS.md rule 11), and
+  // text() already stops at that platform ceiling.
+  return text(input);
 }
 export const parseMetadataFile = object({ source: optional(metadataSource) });
 export const parseMetadataWrite = object({
@@ -83,6 +93,10 @@ export function validateMetadata(kind: MetadataKind, source: string): void {
     parsePublishSource(source);
     return;
   }
+  if (kind === 'publishDestinations') {
+    parseDestinationsSource(source);
+    return;
+  }
   if (kind === 'roles') {
     parseProjectRolesSource(source);
     return;
@@ -97,6 +111,29 @@ export function validateMetadata(kind: MetadataKind, source: string): void {
   }
   if (kind === 'breakpointSync') {
     const parsed = parseBreakpointSyncSource(source);
+    if (!parsed.ok) {
+      throw new Error(parsed.error.message);
+    }
+    return;
+  }
+  if (kind === 'componentCanvas') {
+    const parsed = parseComponentCanvasSource(source);
+    if (!parsed.ok) {
+      throw new Error(parsed.error.message);
+    }
+    return;
+  }
+  if (kind === 'cmsViews') {
+    // Saved table views: a file the parser refuses never reaches disk, as with every other kind.
+    const parsed = parseCmsViewsSource(source);
+    if (!parsed.ok) {
+      throw new Error(parsed.error.message);
+    }
+    return;
+  }
+  if (kind === 'formatting') {
+    // The formatter choice and Format on save (docs/formatting.md): a refused file never reaches disk.
+    const parsed = parseFormattingSource(source);
     if (!parsed.ok) {
       throw new Error(parsed.error.message);
     }

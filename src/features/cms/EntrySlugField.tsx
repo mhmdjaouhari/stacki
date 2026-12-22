@@ -2,20 +2,23 @@
 // puts it: the editable last segment of the entry's id (entrySlug.ts).
 //
 // What is typed is checked on every keystroke against the other slugs in the
-// entry's folder, so "Another item already uses this slug" shows before focus
-// leaves; text that is not already a slug says what it will be saved as. The
+// entry's folder, so a slug another item already uses marks the field (its label
+// red, the warning mark with why as its tooltip) before focus leaves and says why in one toast when the person tries to keep it; text that is
+// not already a slug says what it will be saved as in the field's `?` tip. The
 // rename is committed on Enter or blur, never per keystroke, because renaming an
 // id moves a file and rewrites every reference to it. Escape puts the stored
 // slug back. An id the panel cannot rename (a loader that builds ids in code)
-// shows read-only, with why. What is typed belongs to one entry, so a form that
+// shows read-only, with why in the field's `?` tip. What is typed belongs to one entry, so a form that
 // moves to another entry gives this field a new key: the slugs beside an entry
 // include the entry before it, and text carried over reads as already taken.
 import { useContext, useEffect, useState } from 'react';
 import { checkEntrySlug, ENTRY_SLUG_LIMITS, slugNote, slugProblem, type EntrySlug } from '../../../shared/properties/entrySlug';
+import { reportErrorToast } from '../../ui/errorNotices';
 import { TagIcon } from '../../ui/Icons';
 import { CmsFieldFrame } from './CmsPropField';
 import { committable } from './entrySlugDraft';
 import { FieldChecksContext } from './remoteCmsShared';
+import { FieldMarksContext } from '../../ui/fieldIssue';
 import { useTranslate, useTranslateDescribed } from '../../lib/i18n/useTranslate';
 
 export function EntrySlugField(props: {
@@ -45,7 +48,6 @@ export function EntrySlugField(props: {
         <CmsFieldFrame name={slugName} help={`${slugHelp} ${lockedReason}`} icon={<TagIcon size={12} />} set={slug.value !== ''}>
           <div className="remote-cms-locked">{`${slug.folder}${slug.value}`}</div>
         </CmsFieldFrame>
-        <span className="remote-cms-problem is-note">{lockedReason}</span>
       </div>
     );
   }
@@ -62,36 +64,38 @@ export function EntrySlugField(props: {
     const slugged = committable(check, slug.value);
     if (slugged !== undefined) {
       props.onCommit(slugged);
+    } else if (problem !== undefined) {
+      // The label and its mark say the slug is broken; the words come as a toast once, when the person tries to keep it.
+      reportErrorToast(problem);
     }
   };
   return (
     <div className={`remote-cms-field entry-slug-field is-required${problem === undefined ? '' : ' is-invalid'}`} data-kind="slug">
-      <CmsFieldFrame name={slugName} help={slugHelp} icon={<TagIcon size={12} />} set={text !== ''}>
-        <div className="entry-slug-input">
-          {slug.folder !== '' && <span className="entry-slug-folder">{slug.folder}</span>}
-          <input
-            value={text}
-            type="text"
-            spellCheck={false}
-            aria-invalid={problem !== undefined}
-            placeholder={props.placeholder}
-            // Room past the bound, so a slug that is too long can be seen and cut.
-            maxLength={ENTRY_SLUG_LIMITS.charsMax * 2}
-            onChange={(event) => type(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                commit();
-              } else if (event.key === 'Escape') {
-                type(slug.value);
-              }
-            }}
-          />
-        </div>
-      </CmsFieldFrame>
-      {problem !== undefined && <span className="remote-cms-problem is-error">{problem}</span>}
-      {problem === undefined && note !== undefined && <span className="remote-cms-problem is-note">{note}</span>}
+      <FieldMarksContext.Provider value={{ required: true, issue: problem === undefined ? undefined : { message: problem } }}>
+        <CmsFieldFrame name={slugName} help={note === undefined ? slugHelp : `${slugHelp} ${note}`} icon={<TagIcon size={12} />} set={text !== ''}>
+          <div className="entry-slug-input">
+            {slug.folder !== '' && <span className="entry-slug-folder">{slug.folder}</span>}
+            <input
+              value={text}
+              type="text"
+              spellCheck={false}
+              placeholder={props.placeholder}
+              // Room past the bound, so a slug that is too long can be seen and cut.
+              maxLength={ENTRY_SLUG_LIMITS.charsMax * 2}
+              onChange={(event) => type(event.target.value)}
+              onBlur={commit}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  commit();
+                } else if (event.key === 'Escape') {
+                  type(slug.value);
+                }
+              }}
+            />
+          </div>
+        </CmsFieldFrame>
+      </FieldMarksContext.Provider>
     </div>
   );
 }

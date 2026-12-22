@@ -21,7 +21,7 @@
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  text-align: left;
+  text-align: start;
 }
 .list-item.settings-link:hover {
   background: var(--bg-hover);
@@ -31,13 +31,7 @@
   background: var(--bg-active);
 }
 .list-item.settings-link .label {
-  text-align: left;
-}
-/* The chord that opens the view: muted, at the end of the row, before the chevron. */
-.settings-link-key {
-  flex-shrink: 0;
-  color: var(--text-faint);
-  font-size: 11px;
+  text-align: start;
 }
 .settings-link > svg {
   flex-shrink: 0;
@@ -87,8 +81,7 @@
   font-weight: 600;
 }
 .secrets-heading p,
-.secrets-note,
-.secrets-hint {
+.secrets-note {
   color: var(--text-faint);
   font-size: 11px;
   line-height: 1.45;
@@ -118,25 +111,10 @@
   gap: 5px;
 }
 
-.secrets-warning {
+/* A row that is only its button: the button says what to do, its tooltip says why. */
+.secrets-action-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 11.5px;
-}
-.secrets-failure {
-  background: color-mix(in srgb, var(--red) 16%, transparent);
-}
-/* A warning that is only its button: the button says what to do, its tooltip says why. */
-.secrets-warning-action {
-  justify-content: flex-start;
-  padding: 0;
-  background: none;
 }
 .secrets-empty {
   display: flex;
@@ -165,19 +143,14 @@
   grid-template-columns: minmax(80px, 0.9fr) minmax(0, 1.4fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 4px 4px 4px 8px;
+  padding-block: 4px;
+  padding-inline: 8px 4px;
   border-radius: var(--radius);
   background: var(--bg-hover);
 }
 .secrets-row:hover,
 .secrets-row:focus-within {
   background: var(--bg-active);
-}
-.secrets-hint {
-  grid-column: 1 / -1;
-}
-.secrets-problem {
-  color: var(--red);
 }
 .secrets-name,
 .secrets-value,
@@ -198,7 +171,7 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--text-dim);
-  text-align: left;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -252,4 +225,56 @@
 }
 .secrets-draft {
   background: var(--bg-panel-2);
+}
+
+/* A field whose value was refused takes the error tint: a fill, not a border. The reason is a toast. */
+.secrets-input.is-invalid,
+.mcp-add-input.is-invalid,
+.secrets-input[aria-invalid='true'] {
+  background: rgba(255, 90, 90, 0.16);
+}
+
+/* What astro.config declares about a variable: a quiet tag after its name, never a box. */
+.secrets-schema-tag {
+  margin-inline-start: 6px;
+  color: var(--text-faint);
+  font-family: var(--font-ui, inherit);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+.secrets-row-missing .secrets-name {
+  color: var(--text-dim);
+}
+.secrets-missing-note {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.secrets-missing-text {
+  color: var(--warning, #e0a43a);
+  font-size: 11px;
+}
+.secrets-schema-code {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+/* "Check secrets on start": one line, the label and its "?" first, the switch at the end. */
+.secrets-validate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px;
+}
+.secrets-validate-label {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
 }

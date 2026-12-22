@@ -3,6 +3,8 @@
 // a contentEditable that keeps the browser's own undo history: ⌘Z steps back
 // through toolbar actions, shortcuts and Markdown conversions alike.
 import { assert } from '../../shared/core/assert';
+import { insertRichBlocks, richCaret, richElement, richHistoryOf } from '../../shared/page/richBlockDom';
+import { HTML_BLOCK_CLASS, MDX_COMPONENT_CLASS, MDX_IMPORTS_CLASS } from '../../shared/page/markdownRead';
 import { BLOCKS, escapeHTML, type Block, type BlockShortcut, type InlineShortcut } from './richTextModel';
 
 /** The inline marks the toolbar toggles. */
@@ -15,6 +17,23 @@ export interface FormatState {
   readonly block: Block;
   readonly list: 'ul' | 'ol' | undefined;
   readonly link: HTMLAnchorElement | undefined;
+  /** A block the text style cannot change (a component, raw HTML, imports), which the toolbar names instead. */
+  readonly raw: RawBlock | undefined;
+}
+
+/** A block of a Markdown body that is its own source, not text in a style. */
+export type RawBlock = { readonly kind: 'component'; readonly name: string } | { readonly kind: 'html' } | { readonly kind: 'imports' };
+
+// The raw block an element is in, if any.
+function rawBlockOf(element: Element | undefined, host: HTMLElement): RawBlock | undefined {
+  const block = inside(element, host, `pre.${MDX_COMPONENT_CLASS}, pre.${HTML_BLOCK_CLASS}, pre.${MDX_IMPORTS_CLASS}`);
+  if (block === undefined) {
+    return undefined;
+  }
+  if (block.classList.contains(MDX_COMPONENT_CLASS)) {
+    return { kind: 'component', name: /^\s*<([A-Z][\w.]*)/.exec(block.textContent ?? '')?.[1] ?? '' };
+  }
+  return block.classList.contains(HTML_BLOCK_CLASS) ? { kind: 'html' } : { kind: 'imports' };
 }
 
 /** Everything the toolbar and the keyboard can ask the editor to do. */
@@ -23,6 +42,8 @@ export type RichTextAction =
   | { readonly kind: 'block'; readonly block: Block }
   | { readonly kind: 'list'; readonly list: 'ul' | 'ol' }
   | { readonly kind: 'rule' }
+  /** A raw HTML block of a Markdown body, edited as HTML code (markdownRead.ts `HTML_BLOCK_CLASS`). */
+  | { readonly kind: 'htmlBlock' }
   | { readonly kind: 'clear' }
   | { readonly kind: 'link' }
   | { readonly kind: 'history'; readonly step: 'undo' | 'redo' };
@@ -95,13 +116,19 @@ export function performAction(host: HTMLElement, action: Exclude<RichTextAction,
       toggleList(action.list);
       return;
     case 'rule':
-      insertRule();
+      insertRule(host);
+      return;
+    case 'htmlBlock':
+      insertHTMLBlock(host);
       return;
     case 'clear':
       clearFormatting();
       return;
     case 'history':
-      document.execCommand(action.step);
+      // A block placed whole (a rule, an image) is not in the browser's own history; it is taken back from the editor's.
+      if (!richHistoryOf(host)[action.step]()) {
+        document.execCommand(action.step);
+      }
       return;
     default: {
       const exhaustive: never = action;
@@ -115,6 +142,7 @@ export const EMPTY_FORMAT: FormatState = {
   block: 'p',
   list: undefined,
   link: undefined,
+  raw: undefined,
 };
 
 // The browser's names for the marks it toggles itself.
@@ -165,6 +193,7 @@ export function readFormat(host: HTMLElement): FormatState {
     block: blockOf(blockTag?.localName),
     list: list?.localName === 'ol' ? 'ol' : list === undefined ? undefined : 'ul',
     link: link instanceof HTMLAnchorElement ? link : undefined,
+    raw: rawBlockOf(element, host),
   };
 }
 
@@ -191,9 +220,35 @@ export function toggleList(list: 'ul' | 'ol'): void {
   document.execCommand(list === 'ul' ? 'insertUnorderedList' : 'insertOrderedList');
 }
 
-/** A horizontal rule, with a paragraph after it to keep typing in. */
-export function insertRule(): void {
-  document.execCommand('insertHTML', false, '<hr><p><br></p>');
+/** A horizontal rule, a block of its own, with a paragraph after it to keep typing in. */
+export function insertRule(host: HTMLElement): void {
+  insertBlock(host, richElement(host.ownerDocument, 'hr'));
+}
+
+/** The text a new HTML block starts with: one element, the caret between its tags. */
+export const HTML_BLOCK_START = { text: '<div></div>', caret: 5 } as const;
+
+/**
+ * A raw HTML block beside the caret's block, holding an empty `<div>` with the caret inside it, ready to type. It is
+ * one line with no blank one: a blank line would end a Markdown HTML block, and what followed would be a paragraph.
+ */
+export function insertHTMLBlock(host: HTMLElement): void {
+  const block = host.ownerDocument.createElement('pre');
+  block.className = HTML_BLOCK_CLASS;
+  block.textContent = HTML_BLOCK_START.text;
+  insertBlock(host, block);
+  const text = block.firstChild;
+  assert(text instanceof Text, 'A new HTML block holds its text');
+  assert(text.data.length >= HTML_BLOCK_START.caret, 'The caret lands inside the text');
+  const caret = host.ownerDocument.createRange();
+  caret.setStart(text, HTML_BLOCK_START.caret);
+  caret.collapse(true);
+  selectRange(caret);
+}
+
+/** Places a block (a rule, an image, a video) beside the caret's block, never inside it. */
+export function insertBlock(host: HTMLElement, block: Element): void {
+  richHistoryOf(host).record(() => insertRichBlocks(host, richCaret(host), [block]));
 }
 
 /** Removes inline formatting and links from the selection. */
@@ -248,7 +303,7 @@ export function applyBlockShortcut(host: HTMLElement, shortcut: BlockShortcut): 
       toggleList(shortcut.list);
       return;
     case 'rule':
-      insertRule();
+      insertRule(host);
       return;
     default: {
       const exhaustive: never = shortcut;
@@ -286,7 +341,8 @@ const TAG_COMMANDS: Readonly<Record<'strong' | 'em' | 's', string>> = {
 /** The text of the caret's block from its start up to the caret. */
 export function lineBeforeCaret(host: HTMLElement): string | undefined {
   const range = rangeIn(host);
-  return range === undefined ? undefined : lineRange(host, range).toString();
+  // The browser types a space that ends a line as a non-breaking one; a Markdown prefix is typed with a space.
+  return range === undefined ? undefined : lineRange(host, range).toString().replaceAll('\u00a0', ' ');
 }
 
 /** The block the caret is in, when it is a plain paragraph (or bare text). */

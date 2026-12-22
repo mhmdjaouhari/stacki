@@ -15,7 +15,7 @@ import type { NativeModel } from '../model/styleTypes';
 import { standaloneNativeClass } from './EditorBasics';
 import { PLACEMENT_END, type ClassPlacement } from '../../../editor/classAttr';
 import {
-  loneTypedClass,
+  classToAddForTyped,
   type NestedInput,
   nativeModelCache,
   pseudoPickFor,
@@ -31,6 +31,8 @@ import { useEditorRefs, useBusyState, useScanState, useSelectionState, useNative
 import { assert } from '../../../../shared/core/assert';
 import { useRefreshDerived } from './useEditorScanning';
 import { useApplyEdit, useElementTokens } from './useEditorRuleEdits';
+import { editTargetOf } from '../model/inlineTarget';
+import { inlineActiveOf, type InlineState } from './useInlineTarget';
 
 // Re-default the picked selector when the element changes.
 export function useTokenDefault(
@@ -58,7 +60,7 @@ export function useTokenDefault(
   // Adjusted during render, not in an effect: an effect runs after the commit, so the
   // render that first drew the new element's chips and fields drew them with no pick,
   // and every label went from "nobody picked" to "picked" one frame later (the chips
-  // lost their highlight and the fields their colour for a frame on every switch).
+  // lost their highlight and the fields their color for a frame on every switch).
   // Setting state while rendering the same component makes React render again before
   // anything is painted. The identity check makes it run once per element.
   const identity = tokens.map((token) => token.name).join('|');
@@ -197,16 +199,38 @@ export function useActiveSelector(
   selectionState: ReturnType<typeof useSelectionState>,
   nativeState: ReturnType<typeof useNativeState>,
   elementTokens: ReturnType<typeof useElementTokens>,
+  inlineState: InlineState,
 ) {
   const { phase } = scanState;
-  const { selectedSelectorText, selectedTokens } = selectionState;
+  const { selectedSelectorText, selectedTokens, stateKey } = selectionState;
+  const { pendingDefaultRef, setSelectedSelectorText, setSelectedTokens, setStateKey } = selectionState;
   const { activeSelectorRef, nativeIdentityRef, nativeModelRef, setNativeModel } = nativeState;
   const { tokens } = elementTokens;
 
   const selectedSelector = useMemo(() => tokensToSelector(selectedTokens, tokens), [selectedTokens, tokens]);
-  // The full selector currently being edited: an explicit chip/typed pick when set,
-  // else the one composed from the token chips.
-  const activeSelector = selectedSelectorText ?? selectedSelector;
+  // The one edit target: the style attribute, or the full selector being edited (an explicit chip/typed pick
+  // when set, else the one composed from the token chips). With the attribute, no selector is being edited.
+  const target = editTargetOf({
+    attributeActive: inlineActiveOf(inlineState, elementTokens.snapshot),
+    pickedSelector: selectedSelectorText,
+    composedSelector: selectedSelector,
+  });
+  const activeSelector = target.kind === 'rule' ? target.selector : '';
+  const activePicked = target.kind === 'rule' && target.picked;
+  // A rule pick made while the attribute is the target (the default that runs when the element's classes arrive,
+  // useTokenDefault) is dropped, while rendering, so leaving the attribute never brings back a pick nobody made.
+  if (target.kind === 'attribute') {
+    pendingDefaultRef.current = false;
+    if (selectedSelectorText !== undefined) {
+      setSelectedSelectorText(undefined);
+    }
+    if (selectedTokens.length > 0) {
+      setSelectedTokens([]);
+    }
+    if (stateKey !== '') {
+      setStateKey('');
+    }
+  }
   useEffect(() => {
     activeSelectorRef.current = activeSelector;
   }, [activeSelector, activeSelectorRef]);
@@ -238,7 +262,7 @@ export function useActiveSelector(
       cancelled = true;
     };
   }, [phase, standaloneClass, nativeIdentityRef, nativeModelRef, setNativeModel]);
-  return { activeSelector };
+  return { activePicked, activeSelector };
 }
 
 // Pick a selector, or a typed nested one, as the edit target.
@@ -315,11 +339,13 @@ export function useTypedSelector(
   selectionState: ReturnType<typeof useSelectionState>,
   applyEditHook: ReturnType<typeof useApplyEdit>,
   selectorPick: ReturnType<typeof useSelectorPick>,
+  elementTokens: ReturnType<typeof useElementTokens>,
 ) {
   const { primedRef } = editorRefs;
   const { pendingDefaultRef, setSelectedSelectorText, setSelectedTokens, setStateKey, typedClassRef } = selectionState;
   const { classGatesRef } = applyEditHook;
   const { selectActiveSelector, selectNested } = selectorPick;
+  const { tokens } = elementTokens;
 
   const addTypedSelector = useCallback(
     (input: string, placement: ClassPlacement) => {
@@ -334,7 +360,10 @@ export function useTypedSelector(
           return;
         }
       }
-      const loneClass = loneTypedClass(trimmed);
+      // A class the element already renders (one a component instance passed, like
+      // `Button`'s `emphasis="secondary"`) is only picked: writing it into the
+      // markup again would change the component for every instance.
+      const loneClass = classToAddForTyped(trimmed, tokens);
       if (loneClass !== undefined) {
         typedClassRef.current = loneClass;
         const gate = getHost().addClass?.(loneClass, placement);
@@ -349,7 +378,7 @@ export function useTypedSelector(
       }
       selectActiveSelector(trimmed);
     },
-    [selectActiveSelector, selectNested, classGatesRef, primedRef, typedClassRef],
+    [selectActiveSelector, selectNested, classGatesRef, primedRef, tokens, typedClassRef],
   );
   // Deselect (click the active chip again): no selector is picked, so the panel
   // shows every property's cascade winner read-only. The first edit re-picks a

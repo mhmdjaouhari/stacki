@@ -1,7 +1,7 @@
-// Syntax colours for code that is shown rather than edited.
+// Syntax colors for code that is shown rather than edited.
 //
 // The rule table below is the app's one code palette. CodeEditor builds its
-// CodeMirror highlight style from it and this module colours static text with
+// CodeMirror highlight style from it and this module colors static text with
 // it, so a string is the same green in a diff, a dialog and the editor. The
 // parsers are the editor's Lezer grammars, run without an EditorView: a preview
 // is a few lines of text, and an element keeps the size, scroll and wrap its
@@ -11,6 +11,9 @@ import { cssLanguage } from '@codemirror/lang-css';
 import { htmlLanguage } from '@codemirror/lang-html';
 import { javascriptLanguage, tsxLanguage } from '@codemirror/lang-javascript';
 import { markdownLanguage } from '@codemirror/lang-markdown';
+import { tomlLanguage } from './tomlSyntax';
+import { yamlLanguage } from './yamlSyntax';
+import { robotsLanguage } from './robotsSyntax';
 import type { Parser, Tree } from '@lezer/common';
 import { highlightTree, tagHighlighter, tags as t, type Tag } from '@lezer/highlight';
 import { assert } from '../../shared/core/assert';
@@ -25,7 +28,7 @@ export type CodeTokenStyle = {
   readonly textDecoration?: string;
 };
 
-/** A run of text with its colour. A token with no style is plain text. */
+/** A run of text with its color. A token with no style is plain text. */
 export interface CodeToken {
   readonly text: string;
   readonly style?: CodeTokenStyle | undefined;
@@ -34,7 +37,7 @@ export interface CodeToken {
 /** A line of tokens. Joining a line's texts gives the source line, without its break. */
 export type CodeLine = readonly CodeToken[];
 
-export type CodeLanguage = 'astro' | 'commit' | 'css' | 'html' | 'javascript' | 'json' | 'markdown' | 'shell' | 'typescript';
+export type CodeLanguage = 'astro' | 'commit' | 'css' | 'html' | 'javascript' | 'json' | 'markdown' | 'robots' | 'shell' | 'toml' | 'typescript' | 'yaml';
 
 // Each colour is a variable with its dark value as the fallback, so a light theme can
 // swap the palette (studio/src/app/theme-light.css in emdash-stacki's fork).
@@ -53,7 +56,7 @@ export const CODE_TOKEN_RULES: readonly { readonly tag: Tag | readonly Tag[]; re
   { tag: [t.labelName, t.attributeName], style: { color: 'var(--code-80cbc4, #80cbc4)' } },
   { tag: [t.color, t.constant(t.name), t.standard(t.name)], style: { color: 'var(--code-f78c6c, #f78c6c)' } },
   // Markdown: the structure of a document rather than of code. Headings
-  // lead, code and links pick up the colours their kind already has
+  // lead, code and links pick up the colors their kind already has
   // elsewhere in this theme, and the marks (#, *, `) stay quiet.
   { tag: [t.heading], style: { color: 'var(--code-f5f5f5, #f5f5f5)', fontWeight: '600' } },
   { tag: [t.emphasis], style: { fontStyle: 'italic' } },
@@ -66,8 +69,9 @@ export const CODE_TOKEN_RULES: readonly { readonly tag: Tag | readonly Tag[]; re
 ];
 
 // A file extension or a Markdown fence name, and the language it means. Formats
-// with no grammar here (YAML, TOML) stay out: they show as plain text in the
-// same type rather than coloured by a parser that misreads them.
+// with no grammar here stay out: they show as plain text in the same type rather
+// than colored by a parser that misreads them. TOML and YAML have small lexers of
+// their own (tomlSyntax.ts, yamlSyntax.ts).
 const CODE_LANGUAGE_NAMES: Readonly<Record<string, CodeLanguage>> = {
   astro: 'astro',
   bash: 'shell',
@@ -92,14 +96,17 @@ const CODE_LANGUAGE_NAMES: Readonly<Record<string, CodeLanguage>> = {
   sh: 'shell',
   shell: 'shell',
   svg: 'html',
+  toml: 'toml',
   ts: 'typescript',
   tsx: 'typescript',
   typescript: 'typescript',
   vue: 'html',
+  yaml: 'yaml',
+  yml: 'yaml',
   zsh: 'shell',
 };
 
-/** The language a Markdown fence names, when it names one this app can colour. */
+/** The language a Markdown fence names, when it names one this app can color. */
 export function languageNamed(name: string): CodeLanguage | undefined {
   return Object.hasOwn(CODE_LANGUAGE_NAMES, name.toLowerCase()) ? CODE_LANGUAGE_NAMES[name.toLowerCase()] : undefined;
 }
@@ -110,30 +117,30 @@ export function languageFor(filePath: string | undefined): CodeLanguage | undefi
   return extension === undefined ? undefined : languageNamed(extension);
 }
 
-/** Text as lines of plain tokens: what shows until, or instead of, colouring. */
+/** Text as lines of plain tokens: what shows until, or instead of, coloring. */
 export function plainCodeLines(text: string): readonly CodeLine[] {
   return text.split('\n').map((line) => (line === '' ? [] : [{ text: line }]));
 }
 
 /**
- * Text as lines of coloured tokens, at once. Astro is not here: its grammar loads
+ * Text as lines of colored tokens, at once. Astro is not here: its grammar loads
  * on demand (astroHighlight.ts), so its lines arrive through `astroCodeLines`.
  *
- * Colouring is synchronous CPU, so this is for text of one slice or less (a diff
+ * Coloring is synchronous CPU, so this is for text of one slice or less (a diff
  * hunk, a command, a fence). Longer text comes back plain, instantly, and is
- * coloured slice by slice through `codeLineBatches`.
+ * colored slice by slice through `codeLineBatches`.
  */
 export function codeTokenLines(text: string, language: Exclude<CodeLanguage, 'astro'> | undefined): readonly CodeLine[] {
   if (language === undefined || text.length > LIMITS.syntaxHighlightSliceCharsMax) {
     return plainCodeLines(text);
   }
-  return colouredLines(text, language);
+  return coloredLines(text, language);
 }
 
-function colouredLines(text: string, language: Exclude<CodeLanguage, 'astro'>): readonly CodeLine[] {
+function coloredLines(text: string, language: Exclude<CodeLanguage, 'astro'>): readonly CodeLine[] {
   const tokens = language === 'shell' ? shellTokens(text) : language === 'commit' ? commitTokens(text) : grammarTokens(text, language);
   const lines = tokensByLine(tokens);
-  assert(lines.length === text.split('\n').length, 'Coloured code keeps every line of its source');
+  assert(lines.length === text.split('\n').length, 'Colored code keeps every line of its source');
   return lines;
 }
 
@@ -141,9 +148,9 @@ function colouredLines(text: string, language: Exclude<CodeLanguage, 'astro'>): 
 const parseSliceMsMax = 20;
 
 /**
- * Text of any length as consecutive batches of coloured lines: together the
+ * Text of any length as consecutive batches of colored lines: together the
  * batches are exactly the lines of `text`. The first batch is ready after one
- * slice of work, so the top of a huge page is coloured at once; the rest follows
+ * slice of work, so the top of a huge page is colored at once; the rest follows
  * with the event loop free between batches (AGENTS.md section 10: the work of
  * one batch is bounded by `syntaxHighlightSliceCharsMax`, never by the text).
  * The consumer stops by ending its iteration.
@@ -151,13 +158,13 @@ const parseSliceMsMax = 20;
 export async function* codeLineBatches(text: string, language: Exclude<CodeLanguage, 'astro'> | undefined): AsyncGenerator<readonly CodeLine[]> {
   const sliceCharsMax = LIMITS.syntaxHighlightSliceCharsMax;
   if (language === undefined || text.length <= sliceCharsMax) {
-    yield language === undefined ? plainCodeLines(text) : colouredLines(text, language);
+    yield language === undefined ? plainCodeLines(text) : coloredLines(text, language);
     return;
   }
   if (language === 'shell' || language === 'commit') {
     // These tokenisers carry little across lines, so each slice stands alone.
     for (const slice of lineSlices(text, 0, sliceCharsMax)) {
-      yield colouredLines(text.slice(slice.start, slice.end), language);
+      yield coloredLines(text.slice(slice.start, slice.end), language);
       await yieldToEventLoop();
     }
     return;
@@ -176,7 +183,7 @@ async function* grammarBatches(
   const slices = lineSlices(text, 0, sliceCharsMax);
   let pending = nextOrUndefined(slices);
   // A parse is sequential, so waiting for the whole page would leave the top
-  // uncoloured for as long as the page is long. Instead the page is parsed as a
+  // uncolored for as long as the page is long. Instead the page is parsed as a
   // prefix that doubles each round: the first window comes from a prefix of one
   // slice, and the work over all rounds is at most twice one parse of the page.
   // A prefix ends on a line break, so only its last tokens differ from the
@@ -287,6 +294,12 @@ function grammarFor(language: Exclude<CodeLanguage, 'astro' | 'commit' | 'shell'
       return htmlLanguage;
     case 'markdown':
       return markdownLanguage;
+    case 'toml':
+      return tomlLanguage;
+    case 'yaml':
+      return yamlLanguage;
+    case 'robots':
+      return robotsLanguage;
     case 'json':
       return javascriptLanguage;
     case 'javascript':
@@ -316,7 +329,7 @@ function tokensByLine(tokens: readonly CodeToken[]): readonly CodeLine[] {
 }
 
 // Shell has no grammar in the app's dependencies and the commands shown are one
-// or two lines, so a small tokeniser covers it. Its kinds take their colours
+// or two lines, so a small tokeniser covers it. Its kinds take their colors
 // from the same table, by the tag each one is closest to.
 const SHELL_TOKEN_TAGS = {
   argument: undefined,
@@ -402,8 +415,8 @@ function tagStyle(tag: Tag): CodeTokenStyle | undefined {
 }
 
 // A commit subject in the Conventional Commits shape, `type(scope)!: message`.
-// Only the prefix is coloured: the type reads as a keyword, the scope as a
-// label, a breaking `!` in the warm colour values take, and the message stays
+// Only the prefix is colored: the type reads as a keyword, the scope as a
+// label, a breaking `!` in the warm color values take, and the message stays
 // plain because it is prose. A subject without the prefix is plain throughout.
 const COMMIT_PREFIX = /^([A-Za-z]+)(?:(\()([^()\s:]*)(\)))?(!)?(:)/;
 

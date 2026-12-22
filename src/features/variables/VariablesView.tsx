@@ -17,6 +17,7 @@ import { dropPlan, stemOf } from './variableRows';
 import { fluidCheck, resolveValue } from './fluid';
 import { getHost, setHost } from '../style/model/host';
 import { CloseIcon, CheckIcon } from '../../ui/Icons';
+import { ErrorToast } from '../../ui/ErrorToast';
 import Sheet from './VariableTable';
 import { messageRef } from '../../../shared/properties/i18n/messageRef';
 import { VariableScopeBadge } from './VariableScopeBadge';
@@ -101,11 +102,9 @@ function VariablesViewBody({
       storageKey="stacki.window.variables"
       header={<VariablesWindowHeader state={state} />}
     >
-      {state.visibilityBlocked !== undefined && (
-        <div className="vars-notice" role="alert">
-          {translate('variables.visibility.blocked', { detail: state.visibilityBlocked })}
-        </div>
-      )}
+      <ErrorToast
+        message={state.visibilityBlocked === undefined ? undefined : translate('variables.visibility.blocked', { detail: state.visibilityBlocked })}
+      />
       <VariablePreviewContext.Provider value={state.preview}>
         <Sheet
           blocks={state.blocks}
@@ -151,10 +150,10 @@ function VariablesWindowHeader({ state }: { readonly state: ReturnType<typeof us
   return (
     <>
       <div className="vars-window-heading">
-        <button className="ghost cms-back" title={translate('ui.close')} onClick={state.onClose}>
+        <button className="ghost cms-back" data-tooltip={translate('ui.close')} aria-label={translate('ui.close')} onClick={state.onClose}>
           <CloseIcon size={13} />
         </button>
-        <span className="cms-detail-title" title={state.group?.label}>
+        <span className="cms-detail-title" data-tooltip={state.group?.label}>
           {state.group?.label}
         </span>
         <VariableScopeBadge scope={state.group?.scope} />
@@ -170,7 +169,7 @@ function VariablesWindowHeader({ state }: { readonly state: ReturnType<typeof us
         spellCheck={false}
         onChange={(event) => state.setQuery(event.target.value)}
       />
-      <span className="cms-detail-path" title={state.file?.rel}>
+      <span className="cms-detail-path" data-tooltip={state.file?.rel}>
         {state.file?.rel}
       </span>
     </>

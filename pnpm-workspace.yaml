@@ -13,3 +13,9 @@ allowBuilds:
 # releases, and no transitive dependencies from outside the registry.
 minimumReleaseAge: 1440
 blockExoticSubdeps: true
+
+# Upstream's npm overrides for Studio (security updates of transitive packages),
+# in pnpm's form: pnpm ignores "overrides" in a workspace package's manifest.
+overrides:
+  ws: ^8.23.1
+  css-what: ^8.1.0

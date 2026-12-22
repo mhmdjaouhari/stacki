@@ -8,17 +8,10 @@
 .modal.create-component .create-folder label {
   margin-bottom: 0;
 }
-.modal.create-component .create-folder-warning {
-  margin-top: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: rgba(255, 190, 80, 0.14);
-  color: #ffd08a;
-  font-size: 12px;
-}
-.modal.create-component .create-folder-problem {
-  font-size: 12px;
-  color: #ff9b9b;
+/* A name or folder the dialog cannot take: the error tint behind the text, no border; the reason is a toast when Create is tried. */
+.modal.create-component input[aria-invalid='true'] {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 /* "Move styles": the value list's rows, with a checkbox first and where the CSS is at the end.
    The file names give way first (ellipsis, full list in the tooltip); the class and its tag keep their size. */
@@ -55,7 +48,7 @@
   min-height: var(--move-style-row);
   scroll-snap-align: none;
 }
-/* The class is a label in the dialog's ordinary text colour; the file it is in is the dim one. */
+/* The class is a label in the dialog's ordinary text color; the file it is in is the dim one. */
 .modal.create-component .move-styles .move-style-name {
   color: var(--text);
 }
@@ -63,7 +56,7 @@
    (.modal-body label: a block of small dim text) the way .modal-body label.check-row does. */
 .modal-body .move-styles label.extract-value {
   display: flex;
-  padding-left: 4px;
+  padding-inline-start: 4px;
   margin-bottom: 0;
   font-size: 12.5px;
   font-weight: 400;
@@ -77,7 +70,7 @@
 .modal.create-component .move-style-home {
   flex: 0 1 auto;
   min-width: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

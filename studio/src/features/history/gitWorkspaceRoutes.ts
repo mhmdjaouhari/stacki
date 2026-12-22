@@ -1,32 +1,32 @@
 import { readWorkspaceId } from '../project/projectIdentity';
-import { randomUUID } from 'node:crypto';
-import { writeFile, rm } from 'node:fs/promises';
-import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseIpcPayload } from '../../../vendor/stacki/shared/ipc/ipcPayloads';
 import type { NativeRepository } from '../github/nativeRepository';
 import type { createRooms } from '../collaboration/rooms';
 import { GitWorkspace, type GitWorkspaceState } from './gitWorkspace';
-import { gitBranchName, gitWorkspaceBranch, type GitWorkspaceManifest } from './gitWorkspaceContract';
-import { checkpointGitWorkspace } from './gitWorkspaceCheckpoint';
+import { gitBranchName, gitWorkspaceBranch } from './gitWorkspaceContract';
 import { switchGitWorkspace } from './gitWorkspaceSwitch';
 import { mergeGitWorkspace } from './gitWorkspaceMerge';
-import { pullGitWorkspace, parkGitWorkspace, unparkGitWorkspace, deleteGitWorkspaceBranch } from './gitWorkspaceActions';
-import { prepareGitWorkspaceCheckout } from './gitWorkspaceCheckout';
-import { setGitWorkspaceBusy, gitWorkspaceNeedsRecovery } from './gitWorkspaceLease';
-import { emptyAssetState } from '../assets/assetStateTypes';
-import { saveAssetState } from '../assets/assetState';
+import {
+  applyGitWorkspaceChange,
+  deleteGitWorkspaceBranch,
+  lockedGitWorkspace,
+  parkGitWorkspace,
+  pullGitWorkspace,
+  unparkGitWorkspace,
+} from './gitWorkspaceActions';
+import type { RoleView } from '../../../vendor/stacki/shared/properties/projectRoles';
+import { requestRole } from '../roles/serverAccess';
+import { assertMergeResolutions } from '../roles/writeRules';
+import { gitWorkspaceRun } from './gitWorkspaceObjects';
+import { restoreGitWorkspaceFile } from './gitWorkspaceRestoreFile';
 import { record } from '../../shared/validation';
 import { ReferencedError, errorWire } from '../../shared/referencedError';
 import { described } from '../../../vendor/stacki/shared/properties/i18n/messageRef';
 
-export function gitWorkspaceRoutes(
-  root: string,
-  repository: Pick<NativeRepository, 'historyConnection'> | undefined,
-  rooms: ReturnType<typeof createRooms>,
-  publishing: () => boolean,
-) {
-  const workspace = new GitWorkspace(root, () =>
+/** The one Git workspace of a project: the Git panel's routes and following GitHub share its queue and review state. */
+export function studioGitWorkspace(root: string, repository: Pick<NativeRepository, 'historyConnection'> | undefined): GitWorkspace {
+  return new GitWorkspace(root, () =>
     repository
       ? repository.historyConnection()
       : Promise.resolve({
@@ -34,6 +34,9 @@ export function gitWorkspaceRoutes(
           error: { code: 'repository', ...described('git.studio.connectGitHub') },
         }),
   );
+}
+
+export function gitWorkspaceRoutes(root: string, workspace: GitWorkspace, rooms: ReturnType<typeof createRooms>, publishing: () => boolean) {
   return async (request: IncomingMessage, response: ServerResponse, pathname: string, readBody: () => Promise<string>) => {
     if (!pathname.startsWith('/studio/api/git/')) {
       return false;
@@ -43,26 +46,21 @@ export function gitWorkspaceRoutes(
       const command = pathname.slice('/studio/api/git/'.length);
       const input: unknown = request.method === 'POST' ? JSON.parse(await readBody()) : {};
       const data = { ...record(input), projectPath: root };
+      const role = await requestRole(root, request);
       if (request.method !== 'POST') {
         throw new Error('Git commands require POST.');
       }
-      const value = await workspace.queue.run(async () => {
-        if (publishing()) {
-          throw new ReferencedError('git.studio.publishingBusy');
-        }
-        return rooms.coordinator.run(async () => {
-          setGitWorkspaceBusy(root, 'working');
-          try {
-            await rooms.persist();
-            const state = await workspace.load();
-            return await runGitWorkspaceCommand(workspace, state, rooms, command, data);
-          } finally {
-            if (!gitWorkspaceNeedsRecovery(root)) {
-              setGitWorkspaceBusy(root, 'idle');
-            }
+      const value = await lockedGitWorkspace(
+        root,
+        workspace,
+        rooms,
+        (state) => runGitWorkspaceCommand(workspace, state, rooms, command, data, role),
+        () => {
+          if (publishing()) {
+            throw new ReferencedError('git.studio.publishingBusy');
           }
-        });
-      });
+        },
+      );
       response.setHeader('x-studio-workspace', (await readWorkspaceId(root)) ?? '');
       response.end(JSON.stringify(value));
     } catch (error: unknown) {
@@ -80,6 +78,7 @@ async function runGitWorkspaceCommand(
   rooms: ReturnType<typeof createRooms>,
   command: string,
   data: Record<string, unknown>,
+  role: RoleView,
 ): Promise<unknown> {
   switch (command) {
     case 'info':
@@ -106,6 +105,10 @@ async function runGitWorkspaceCommand(
       }
       return applyGitWorkspaceChange(state, rooms, pulled);
     }
+    case 'restoreFile': {
+      const input = parseIpcPayload('git:restoreFile', data);
+      return restoreGitWorkspaceFile(state, rooms, input, role);
+    }
     case 'park':
       return applyGitWorkspaceChange(state, rooms, await parkGitWorkspace(state));
     case 'unpark':
@@ -114,53 +117,19 @@ async function runGitWorkspaceCommand(
       return deleteGitWorkspaceBranch(state, parseIpcPayload('git:deleteBranch', data));
     case 'merge':
     case 'resolveMerge':
-      return applyGitWorkspaceChange(state, rooms, await resolveGitWorkspaceCommand(workspace, state, command, data));
+      return applyGitWorkspaceChange(state, rooms, await resolveGitWorkspaceCommand(workspace, state, rooms, command, data, role));
     default:
       throw new Error('Unsupported Git command.');
   }
 }
-async function applyGitWorkspaceChange(
+async function resolveGitWorkspaceCommand(
+  workspace: GitWorkspace,
   state: GitWorkspaceState,
   rooms: ReturnType<typeof createRooms>,
-  change: {
-    readonly result: unknown;
-    readonly manifest?: GitWorkspaceManifest;
-    readonly target?: string;
-  },
+  command: string,
+  data: Record<string, unknown>,
+  role: RoleView,
 ) {
-  if (!change.manifest || !change.target) {
-    return change.result;
-  }
-  const root = state.git.root;
-  setGitWorkspaceBusy(root, 'working');
-  let persisted = false;
-  const staged = await prepareGitWorkspaceCheckout(state.git, gitWorkspaceBranch(state.manifest).head, change.target);
-  try {
-    // A new document namespace prevents offline edits on the old checkout from
-    // being replayed onto the replacement tree, even when the file names match.
-    const manifest = {
-      ...change.manifest,
-      branches: change.manifest.branches.map((entry) => (entry.name === change.manifest?.branch ? { ...entry, workspace: randomUUID() } : entry)),
-    };
-    const saved = await checkpointGitWorkspace(state.git, state.manifest, manifest);
-    persisted = true;
-    await staged.apply();
-    await rm(path.join(root, '.stacki/studio/state/asset-state.json'), { force: true });
-    await saveAssetState(root, emptyAssetState);
-    const remote = saved.remote.find((entry) => entry.name === saved.branch);
-    await writeFile(path.join(root, '.stacki/studio/state/github-base.json'), JSON.stringify({ sha: remote?.head ?? gitWorkspaceBranch(saved).head }));
-    await rooms.resetWorkspace();
-    setGitWorkspaceBusy(root, 'idle');
-    return change.result;
-  } catch (error) {
-    setGitWorkspaceBusy(root, persisted || gitWorkspaceNeedsRecovery(root) ? 'recovery' : 'idle');
-    throw error;
-  } finally {
-    await staged.dispose();
-  }
-}
-
-async function resolveGitWorkspaceCommand(workspace: GitWorkspace, state: GitWorkspaceState, command: string, data: Record<string, unknown>) {
   const branch = gitBranchName(data['branch']);
   const review = workspace.review;
   const remoteReview = branch.startsWith('refs/remotes/origin/');
@@ -172,6 +141,12 @@ async function resolveGitWorkspaceCommand(workspace: GitWorkspace, state: GitWor
     throw new ReferencedError('git.studio.branchGone');
   }
   const choices = command === 'resolveMerge' ? parseIpcPayload('git:resolveMerge', data).choices : undefined;
+  const run = gitWorkspaceRun(state.git);
+  const sides = {
+    ours: (file: string) => rooms.read(file).catch(() => undefined),
+    theirs: (file: string) => run(['show', `${target}:${file}`]).catch(() => undefined),
+  };
+  await assertMergeResolutions(role, choices, sides, rooms.guard);
   const merged = await mergeGitWorkspace(state, branch, target, choices);
   if (merged.manifest && remoteReview && review.kind === 'pending') {
     return { ...merged, manifest: { ...merged.manifest, remote: review.remote } };

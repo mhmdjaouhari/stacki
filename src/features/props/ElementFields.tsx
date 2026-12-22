@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { ResetMenu } from '../../ui/ResetLabel';
 import type { FieldPosition } from './propBindings';
 import { TagField } from './propNodeEditors';
+import { SpreadRow } from './spread/SpreadRow';
 import PropField from './PropField';
 import { ListPropField } from './ListPropField';
 import type { ValueChange } from './bindingTypes';
@@ -24,21 +25,43 @@ import { canvasDraftInline } from './canvasDraftInline';
 import { classListOfferOf } from './classListProp';
 import { assert } from '../../../shared/core/assert';
 import type { FieldFocus } from './fieldFocus';
+import { RichTextContentField } from './ComponentEditingFields';
+import { plainChildrenHTML } from './richTextContent';
+import { CAPTION_LABEL_FOR } from '../../ui/captionLabel';
+import { provenanceResets, type PropFieldProvenance } from './propFieldExtras';
+import './propFieldExtras.css';
 
 export function ElementContent({ state }: { readonly state: ElementState }) {
   const translate = useTranslate();
   const draft = useCanvasTextDraft(state);
   const { node, loopContext, bindContext, onSetInline, showContentField, isSlot, contentPicker, setContentPicker, contentInsertRef } = state;
-  const contentSet = (node.children?.length ?? 0) > 0;
+  const held = state.contentValue;
+  const contentSet = held === undefined ? (node.children?.length ?? 0) > 0 : held.own;
+  if (state.richTextContent === true && node.kind === 'component') {
+    return (
+      <RichTextContentField
+        label={translate('props.element.content')}
+        key={node.id}
+        provenance={held?.provenance}
+        own={held?.own}
+        onReset={held?.onReset}
+        source={state.contentSource ?? plainChildrenHTML(node.children)}
+        shown={state.contentShown}
+        onSetNodes={onSetInline}
+        onSetSource={state.onSetContentSource}
+      />
+    );
+  }
   return (
     <>
       {showContentField && (
         <div className="props-field" key="content">
-          <label onClick={noLabelActivation}>
+          <label htmlFor={CAPTION_LABEL_FOR} onClick={noLabelActivation}>
             <ContentLabel
               active={contentSet}
               name={isSlot ? translate('props.element.fallback') : translate('props.element.content')}
-              onReset={() => onSetInline([])}
+              onReset={held === undefined ? () => onSetInline([]) : held.onReset}
+              provenance={held?.provenance}
             />
             {/* Text can hold data too — the same handle, the same picker,
                   dropping the same chip in at the caret. Without it, putting a
@@ -48,7 +71,7 @@ export function ElementContent({ state }: { readonly state: ElementState }) {
           </label>
           <RichContent
             key={node.id}
-            nodes={canvasDraftInline(isInlineOnly(node.children) ? node.children : [], draft)}
+            nodes={held === undefined ? canvasDraftInline(isInlineOnly(node.children) ? node.children : [], draft) : isInlineOnly(held.nodes) ? held.nodes : []}
             {...richContextProp(bindContext || loopContext)}
             insertRef={contentInsertRef}
             onChange={onSetInline}
@@ -89,17 +112,23 @@ export function ElementContent({ state }: { readonly state: ElementState }) {
   );
 }
 
-function ContentLabel(props: { readonly active: boolean; readonly name: string; readonly onReset: () => void }) {
+function ContentLabel(props: {
+  readonly active: boolean;
+  readonly name: string;
+  readonly onReset: () => void;
+  readonly provenance?: PropFieldProvenance | undefined;
+}) {
   const translate = useTranslate();
   const [position, setPosition] = useState<FieldPosition>();
   return (
     <>
       <span
-        className={`prop-label${props.active ? ' set' : ''}`}
-        title={props.active ? translate('props.element.resetHint') : undefined}
+        className={`prop-label${props.provenance?.tone === 'inherited' ? ' inherited' : props.active ? ' set' : ''}`}
+        data-tooltip={props.provenance?.tip ?? (props.active ? translate('props.element.resetHint') : undefined)}
         onClick={(event) => {
           event.preventDefault();
-          if (!props.active) {
+          // Words given from elsewhere (a canvas frame's component defaults) have nothing here to reset.
+          if (!props.active || !provenanceResets(props.provenance)) {
             return;
           }
           if (event.altKey) {
@@ -135,10 +164,48 @@ export function richContextProp(context: RichContext | undefined): {
   return context === undefined ? {} : { bindContext: context };
 }
 
+// HTML a prop holds (`html="<p>…</p>"`), edited as rich text while it is a literal: written back as the prop's text.
+// Data or an expression (`html={post.body}`) is never turned into a literal: it shows as code, read only, and changes
+// where it comes from.
+export function RichTextPropField({ state, prop }: { readonly state: ElementState; readonly prop: string }) {
+  const value = state.node.props?.[prop];
+  const literal = value === undefined || value.type === 'string';
+  const source = value === undefined ? '' : value.type === 'string' ? value.value : value.type === 'expr' ? `{${value.value}}` : `{${prop}}`;
+  const reading = state.spreads.field(prop);
+  if (reading.field.kind !== 'none') {
+    // The rich text editor writes literal HTML; where a spread is involved the plain field shows what is known of it.
+    return (
+      <PropField
+        key={prop}
+        nodeKey={state.node.id}
+        field={state.schema.find((field) => field.name === prop) ?? { name: prop, type: 'string' }}
+        value={value}
+        spread={reading}
+        bindContext={state.bindContext ?? state.loopContext}
+        dataContext={state.dataContext}
+        onChange={(next, immediate) => state.setPropCascading(prop, next, immediate)}
+      />
+    );
+  }
+  const write = (html: string) => state.onSetProp(prop, { type: 'string', value: html });
+  return (
+    <RichTextContentField
+      label={prop}
+      source={source}
+      htmlHost={state.inlineHtmlProps?.includes(prop) === true ? 'inline' : undefined}
+      onSetHTML={literal ? write : undefined}
+      onSetSource={literal ? write : undefined}
+    />
+  );
+}
+
 export function ElementLooseText({ state }: { readonly state: ElementState }) {
   const translate = useTranslate();
   const draft = useCanvasTextDraft(state);
   const { node, onSetContent, showLooseTextField, looseText } = state;
+  if (state.richTextContent === true && node.kind === 'component') {
+    return undefined; // The rich text field above holds all of the content, loose words with it.
+  }
   return (
     <>
       {showLooseTextField && (
@@ -157,6 +224,11 @@ export function ElementLooseText({ state }: { readonly state: ElementState }) {
       )}
     </>
   );
+}
+
+// What the tag's spreads pass for a field (spread/useSpreadField.ts).
+function spreadOf(state: ElementState, name: string) {
+  return { spread: state.spreads.field(name) };
 }
 
 export function ElementSchemaFields({ state }: { readonly state: ElementState }) {
@@ -187,6 +259,10 @@ export function ElementSchemaFields({ state }: { readonly state: ElementState })
         .filter(appliesNow)
         .filter((field) => field.name !== 'class' && !(styleField && field.name === 'style'))
         .map((field) => {
+          // A prop the component sets with set:html, with its rich text setting on: the rich text field in its place.
+          if (state.richTextProps?.includes(field.name) === true) {
+            return <RichTextPropField key={field.name} state={state} prop={field.name} />;
+          }
           const value = canvasDraftProp(node.id, field.name, draft) ?? node.props?.[field.name];
           const onChange: ValueChange = (next, immediate) => setPropCascading(field.name, next, immediate);
           const plain = (
@@ -197,6 +273,8 @@ export function ElementSchemaFields({ state }: { readonly state: ElementState })
               field={narrowOptions(field)}
               branchDefault={branchDefault(field.name)}
               value={value}
+              {...spreadOf(state, field.name)}
+              htmlHost={state.inlineHtmlProps?.includes(field.name) === true ? 'inline' : undefined}
               slotOptions={slotOptions}
               projectClasses={projectClasses}
               assetContext={assetContext}
@@ -206,9 +284,11 @@ export function ElementSchemaFields({ state }: { readonly state: ElementState })
             />
           );
           // A prop the component's loop reads its filters, sort or picked items from
-          // is edited with the loop's own editor; Show and Skip are numbers.
+          // is edited with the loop's own editor; Show and Skip are numbers. One a
+          // spread supplies is shown by the plain field, which says where it comes from.
           const listProp = listProps?.get(field.name);
-          return listProp !== undefined && (listProp.setting === 'filter' || listProp.setting === 'sort' || listProp.setting === 'curated') ? (
+          const loopSetting = listProp !== undefined && (listProp.setting === 'filter' || listProp.setting === 'sort' || listProp.setting === 'curated');
+          return listProp !== undefined && loopSetting && !state.spreads.field(field.name).underneath ? (
             <ListPropField
               key={field.name}
               name={field.name}
@@ -230,6 +310,9 @@ export function ElementExtraFields({ state }: { readonly state: ElementState }) 
   const { node, slotOptions, projectClasses, loopContext, bindContext, linkContext, onSetProp, dataContext, extraProps, styleField, assetContext } = state;
   return (
     <>
+      {state.spreadValues.map((expression) => (
+        <SpreadRow key={`...${expression}`} expression={expression} />
+      ))}
       {extraProps
         .filter((name) => name !== 'class' && !(styleField && name === 'style'))
         .map((name) => (
@@ -239,6 +322,7 @@ export function ElementExtraFields({ state }: { readonly state: ElementState }) 
             bindContext={bindContext || loopContext}
             field={{ name, type: 'other' }}
             value={node.props?.[name]}
+            {...spreadOf(state, name)}
             slotOptions={slotOptions}
             projectClasses={projectClasses}
             assetContext={assetContext}
@@ -253,7 +337,8 @@ export function ElementExtraFields({ state }: { readonly state: ElementState }) 
 
 export function ElementSettingsHeader({ state }: { readonly state: ElementState }) {
   const translate = useTranslate();
-  const { settingsOpen, setSettingsOpen, hasSettings, settingsCount } = state;
+  const { settingsOpen, setSettingsOpen, settingsCount } = state;
+  const { hasSettings } = state;
   return (
     <>
       {hasSettings && (
@@ -282,7 +367,7 @@ export function ElementTag({ state }: { readonly state: ElementState }) {
           // local name the page imported it under — that name is a detail of
           // this page, while the file is what you're choosing between.
           tag={layoutTag ? currentLayoutName || node.name : node.name}
-          options={layoutTag ? layouts.map((option) => ({ name: option.name, kind: 'layout' })) : tagOptions}
+          options={layoutTag ? layouts.filter((option) => option.unlisted !== true).map((option) => ({ name: option.name, kind: 'layout' })) : tagOptions}
           onChangeTag={layoutTag ? changeToLayout : (name) => onChangeTag?.(name)}
         />
       )}
@@ -302,6 +387,7 @@ export function ElementClass({ state }: { readonly state: ElementState }) {
           bindContext={bindContext || loopContext}
           field={classField}
           value={node.props?.['class']}
+          {...spreadOf(state, 'class')}
           slotOptions={slotOptions}
           projectClasses={projectClasses}
           assetContext={assetContext}
@@ -333,6 +419,7 @@ export function ElementStyle({ state }: { readonly state: ElementState }) {
           bindContext={bindContext || loopContext}
           field={styleField}
           value={node.props?.['style']}
+          {...spreadOf(state, 'style')}
           slotOptions={slotOptions}
           projectClasses={projectClasses}
           linkContext={linkContext}
@@ -345,8 +432,22 @@ export function ElementStyle({ state }: { readonly state: ElementState }) {
 }
 
 export function ElementAttributes({ state }: { readonly state: ElementState }) {
-  const { node, allowAttrs, loopContext, bindContext, onSetProp, onSetProps, onRenameProp, projectPath, attrNames, onReplaceProps, onSetFrontmatter, schema } =
-    state;
+  const {
+    node,
+    allowAttrs,
+    loopContext,
+    bindContext,
+    onSetProp,
+    onSetProps,
+    onRenameProp,
+    projectPath,
+    attrNames,
+    onReplaceProps,
+    onSetFrontmatter,
+    onRenameVariable,
+    schema,
+    attributesTag,
+  } = state;
   // An HTML element is checked against its tag and can be connected to the
   // component's attributes prop; an instance's attributes would collide with
   // the props its component declares.
@@ -360,6 +461,8 @@ export function ElementAttributes({ state }: { readonly state: ElementState }) {
           names={attrNames}
           tag={element ? String(node.name) : undefined}
           reservedNames={node.kind === 'component' ? schema.map((field) => field.name) : undefined}
+          passedTo={node.kind === 'component' ? attributesTag : undefined}
+          onRenameVariable={onRenameVariable}
           onReplaceProps={onReplaceProps === undefined || !element ? undefined : (props) => onReplaceProps(node.id, props)}
           onReplaceAttributes={onReplaceProps === undefined ? undefined : (props) => onReplaceProps(node.id, props)}
           onSetFrontmatter={onSetFrontmatter}

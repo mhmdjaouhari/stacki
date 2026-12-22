@@ -1,4 +1,5 @@
 import type { MessageRef } from '../../../shared/core/i18n/messageReference';
+import { SkeletonRows } from '../../ui/Skeleton';
 import { translateReference } from '../../lib/i18n/translateErrorText';
 import { useTranslate } from '../../lib/i18n/useTranslate';
 import { assert } from '../../../shared/core/assert';
@@ -51,7 +52,7 @@ export default function HistoryFileDiff({
         {commit.parents[0]?.slice(0, 7) ?? translate('history.diff.emptyTree')} → {commit.shortHash}
         {commit.isMerge ? ` · ${translate('history.diff.firstParent')}` : ''}
       </div>
-      {state.kind === 'loading' && <p className="history-note">{translate('history.diff.loading')}</p>}
+      {state.kind === 'loading' && <SkeletonRows count={4} />}
       {state.kind === 'error' && (
         <ErrorToast
           message={translateReference(state.message, state.messageRef, translate)}
@@ -91,8 +92,8 @@ function HistoryDiffLines({ rows, path }: { readonly rows: readonly HistoryDiffL
 
 function HistoryDiffTable({ rows, path }: { readonly rows: readonly HistoryDiffLine[]; readonly path: string }) {
   const translate = useTranslate();
-  // The code rows are coloured as one text, so a comment or a tag that spans
-  // lines keeps its colour on all of them. Both sides of a change share the text:
+  // The code rows are colored as one text, so a comment or a tag that spans
+  // lines keeps its color on all of them. Both sides of a change share the text:
   // a diff is the only place they sit together, and a parser recovers past the seam.
   const [firstRow, setFirstRow] = useState(0);
   const lines = useCodeLines(
@@ -102,7 +103,7 @@ function HistoryDiffTable({ rows, path }: { readonly rows: readonly HistoryDiffL
       .join('\n'),
     languageFor(path),
   );
-  // The window's rows are lines of the one coloured text, found by the count of code rows before them.
+  // The window's rows are lines of the one colored text, found by the count of code rows before them.
   const codeIndexes = useMemo(() => codeRowIndexes(rows), [rows]);
   const first = Math.min(firstRow, rows.length);
   const end = Math.min(rows.length, first + HISTORY_DIFF_WINDOW.rowsInWindow);
@@ -149,7 +150,7 @@ function windowStart(scrollTop: number, rowCount: number): number {
   return Math.min(snapped, rowCount);
 }
 
-// For every row, how many code rows come before it: the index of its line in the coloured text.
+// For every row, how many code rows come before it: the index of its line in the colored text.
 function codeRowIndexes(rows: readonly HistoryDiffLine[]): readonly number[] {
   const indexes: number[] = [];
   let codeRows = 0;

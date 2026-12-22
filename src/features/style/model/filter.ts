@@ -6,7 +6,8 @@
 
 import { ENGLISH_TRANSLATE } from '../../../../shared/properties/i18n/englishTranslator';
 import type { MessageKey, Translator } from '../../../../shared/properties/i18n/messageRef';
-import { splitTopLevelSpaces } from './background';
+import { isShadowLength, splitTopLevelSpaces } from './background';
+import { rawLayer, splitFunctionList, type RawLayer } from './rawLayer';
 
 export type FilterType = 'blur' | 'brightness' | 'contrast' | 'grayscale' | 'hue-rotate' | 'invert' | 'saturate' | 'sepia' | 'drop-shadow';
 
@@ -19,6 +20,8 @@ export type Filter = {
   blur: string;
   color: string; // drop-shadow only
 };
+/** A row of the filter list: an editable layer, or a function kept as written. */
+export type FilterLayer = Filter | RawLayer;
 // One control's edit. Each member names the fields that control owns — an
 // explicit update surface rather than `Partial<T>` (AGENTS.md §4).
 export type FilterPatch = Pick<Filter, 'amount'> | Pick<Filter, 'x'> | Pick<Filter, 'y'> | Pick<Filter, 'blur'> | Pick<Filter, 'color'>;
@@ -67,7 +70,6 @@ const innerOf = (call: string): string => {
   const closeIndex = call.lastIndexOf(')');
   return openIndex < 0 || closeIndex <= openIndex ? '' : call.slice(openIndex + 1, closeIndex).trim();
 };
-const isLength = (token: string): boolean => /^-?[\d.]+(px|em|rem|%|vw|vh|vmin|vmax)?$/i.test(token.trim());
 
 // Normalize a value filter's argument to the meta unit: %-filters store a percentage
 // (a unitless `1.5` → `150%`), deg-filters store degrees, blur stores px. A value we
@@ -97,40 +99,38 @@ function normalizeAmount(type: FilterType, inner: string): string {
 }
 
 /** Parse a `filter` value into ordered layers (`none`/'' → empty). */
-export function parseFilters(value: string): Filter[] {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.toLowerCase() === 'none') {
-    return [];
-  }
-  const out: Filter[] = [];
-  for (const call of splitTopLevelSpaces(trimmed).filter((token) => token.includes('('))) {
+export function parseFilters(value: string): FilterLayer[] {
+  return splitFunctionList(value).map((call) => {
     const name = functionName(call);
-    if (!isFilterType(name)) {
-      continue;
+    if (!call.endsWith(')') || !isFilterType(name)) {
+      return rawLayer(call);
     }
     if (name === 'drop-shadow') {
-      const lens: string[] = [];
-      let color = '';
-      for (const argument of splitTopLevelSpaces(innerOf(call))) {
-        if (isLength(argument)) {
-          lens.push(argument);
-        } else {
-          color = argument;
-        }
-      }
-      out.push({
-        type: name,
-        amount: '',
-        x: lens[0] ?? '0px',
-        y: lens[1] ?? '0px',
-        blur: lens[2] ?? '0px',
-        color: color || DROP_DEFAULT.color,
-      });
-    } else {
-      out.push({ ...blankFilter(name), amount: normalizeAmount(name, innerOf(call)) });
+      return dropShadowLayer(innerOf(call)) ?? rawLayer(call);
     }
+    return { ...blankFilter(name), amount: normalizeAmount(name, innerOf(call)) };
+  });
+}
+
+// Two or three lengths and at most one color; any other shape (a var() holding the
+// whole shadow, or standing for a length) has no field to sit in.
+function dropShadowLayer(inner: string): Filter | undefined {
+  const lengths: string[] = [];
+  const others: string[] = [];
+  for (const argument of splitTopLevelSpaces(inner)) {
+    (isShadowLength(argument) ? lengths : others).push(argument);
   }
-  return out;
+  if (lengths.length < 2 || lengths.length > 3 || others.length > 1) {
+    return undefined;
+  }
+  return {
+    type: 'drop-shadow',
+    amount: '',
+    x: lengths[0] ?? '0px',
+    y: lengths[1] ?? '0px',
+    blur: lengths[2] ?? '0px',
+    color: others[0] ?? DROP_DEFAULT.color,
+  };
 }
 
 function serializeOne(filter: Filter): string {
@@ -145,8 +145,11 @@ function serializeOne(filter: Filter): string {
 }
 
 /** Serialize layers back to a `filter` value ('' when empty). */
-export function serializeFilters(list: Filter[]): string {
-  return list.map(serializeOne).filter(Boolean).join(' ');
+export function serializeFilters(list: readonly FilterLayer[]): string {
+  return list
+    .map((layer) => (layer.type === 'raw' ? layer.text : serializeOne(layer)))
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** A new layer of `type`, seeded with that type's default. */

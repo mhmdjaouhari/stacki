@@ -18,7 +18,7 @@ import './embedEditor.css';
 import { readAstroStyleFiles, readStyleFiles } from './stylePanelBridge';
 import { clickNote } from '../../ui/sound';
 import { SoundHere } from '../../ui/soundScope';
-import usePopupOpen from './usePopupOpen';
+import usePopupOpen, { POPUPS } from './usePopupOpen';
 
 interface StylePanelProps {
   readonly project: { readonly path: string } | undefined;
@@ -41,7 +41,7 @@ interface StylePanelProps {
   readonly onRemoveClass?: ((className: string, nodeId: string) => Promise<ClassOutcome>) | undefined;
   readonly onRemoveAttribute?: ((attributeName: string, nodeId: string) => Promise<ClassOutcome>) | undefined;
   readonly onSetInlineStyle?: HostState['setInlineStyle'] | undefined;
-  /** The open page's component files, read ahead for the chips' colours (HostState). */
+  /** The open page's component files, read ahead for the chips' colors (HostState). */
   readonly pageComponentPaths?: readonly string[] | undefined;
   /** False while the canvas has not yet reported the selection's classes (HostState). Absent → known. */
   readonly renderedClassesKnown?: boolean | undefined;
@@ -93,7 +93,7 @@ export default function StylePanel(rawProps: StylePanelProps) {
   // parent's effects. Publishing here ensures their first read is current.
   setHost(host);
   useEffect(() => setHost(host), [host]);
-  // Read with the page, not on the first instance picked: that pick then draws its settled colours.
+  // Read with the page, not on the first instance picked: that pick then draws its settled colors.
   useEffect(() => prefetchComponentSources(pageComponentPaths), [pageComponentPaths]);
   const hostRef = useRef<HTMLDivElement>(null);
   useSwitchScrollAnchor(hostRef, selection.props.node?.id);
@@ -220,8 +220,6 @@ interface ScrollAnchor {
 // The visible rows remembered across a switch, top first, bounded: the panel shows a few
 // dozen rows at once.
 const SCROLL_ANCHOR_CANDIDATES_MAX = 64;
-// Every row the panel can draw, with room: a sanity bound on the scans above.
-const SCROLL_ANCHOR_ROWS_MAX = 4096;
 const SCROLL_ANCHOR_SELECTOR = '[data-prop], .embed-editor_section-title, button.u-select-button[aria-label], [role="group"][aria-label]';
 const SCROLL_RESERVE_PROPERTY = '--switch-scroll-reserve';
 // Moves within this of each other are one move: tops are measured to the half pixel.
@@ -253,7 +251,6 @@ function visibleAnchors(scroller: HTMLElement): ScrollAnchor[] {
   const anchors: ScrollAnchor[] = [];
   const seen = new Set<string>();
   const elements = scroller.querySelectorAll(SCROLL_ANCHOR_SELECTOR);
-  assert(elements.length <= SCROLL_ANCHOR_ROWS_MAX, 'visibleAnchors: the panel has a bounded number of rows');
   for (const element of elements) {
     if (anchors.length >= SCROLL_ANCHOR_CANDIDATES_MAX) {
       break;
@@ -276,7 +273,6 @@ function anchorsByKey(scroller: HTMLElement, keys: ReadonlySet<string>): ScrollA
   const anchors: ScrollAnchor[] = [];
   const seen = new Set<string>();
   const elements = scroller.querySelectorAll(SCROLL_ANCHOR_SELECTOR);
-  assert(elements.length <= SCROLL_ANCHOR_ROWS_MAX, 'anchorsByKey: the panel has a bounded number of rows');
   for (const element of elements) {
     const key = anchorKeyOf(element);
     if (keys.has(key) && !seen.has(key)) {
@@ -359,7 +355,6 @@ function useSwitchScrollAnchor(hostRef: React.RefObject<HTMLDivElement>, shownId
 // (a refreshed answer, a section's placeholders giving way to its fields), and what ends it
 // early: the person scrolling or pressing, after which where the rows go is theirs.
 const SCROLL_ANCHOR_HOLD_MS = 2000;
-const POPUP_ROLES = '[role="menu"],[role="dialog"],[role="listbox"]';
 const SCROLL_ANCHOR_RELEASE_EVENTS = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
 
 /**
@@ -377,7 +372,7 @@ function holdScrollAnchor(scroller: HTMLElement): () => void {
   const observer = new ResizeObserver(() => {
     // A picker or menu is anchored where it opened, and a scroll of the panel closes it:
     // with one open the rows are left where the layout puts them.
-    if (document.querySelector(POPUP_ROLES) === null) {
+    if (document.querySelector(POPUPS) === null) {
       restoreScrollAnchor(scroller, anchors);
     }
     anchors = visibleAnchors(scroller);
@@ -524,9 +519,21 @@ function usePanelBounds(hostRef: React.RefObject<HTMLDivElement>): void {
     if (!element) {
       return;
     }
+    const withdraw = (): void => {
+      for (const name of PANEL_BOUNDS_PROPERTIES) {
+        document.documentElement.style.removeProperty(name);
+      }
+    };
     const publish = (): void => {
       const bounds = element.getBoundingClientRect();
       const style = document.documentElement.style;
+      // A panel that is not drawn (collapsed, hidden) has no box. Publishing its 0px width capped every
+      // sheet at 0px (`max-width: var(--style-panel-width)`), so a sheet opened from a code chip drew
+      // as a hairline. Unpublished, the sheets fall back to the window's own size.
+      if (bounds.width <= 0 || bounds.height <= 0) {
+        withdraw();
+        return;
+      }
       style.setProperty('--style-panel-left', `${bounds.left}px`);
       style.setProperty('--style-panel-top', `${bounds.top}px`);
       style.setProperty('--style-panel-width', `${bounds.width}px`);
@@ -539,9 +546,13 @@ function usePanelBounds(hostRef: React.RefObject<HTMLDivElement>): void {
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', publish);
+      // A panel that is gone leaves no box behind for the sheets to be sized by.
+      withdraw();
     };
   }, [hostRef]);
 }
+
+const PANEL_BOUNDS_PROPERTIES = ['--style-panel-left', '--style-panel-top', '--style-panel-width', '--style-panel-height'] as const;
 
 function playButtonNote(event: React.MouseEvent<HTMLDivElement>): void {
   const target = event.target;

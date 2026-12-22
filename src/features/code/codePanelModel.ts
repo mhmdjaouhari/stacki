@@ -1,6 +1,7 @@
 import { LIMITS } from '../../../shared/core/limits';
 import type { EditorModel, EditorNode } from '../../editor/pageView';
 import { rendersOwnElement } from '../../editor/liveClasses';
+import { templateCodeOwnerOf, templateCodeSelectionOf } from '../../editor/templateCodeRow';
 
 export interface SourceRange {
   readonly from: number;
@@ -28,6 +29,11 @@ export function sourceRangeForSelection(model: EditorModel | undefined, selected
       return { from: 0, to: end };
     }
     return undefined;
+  }
+  // A loop's Code row is the code before the loop's markup: those lines, not the loop's.
+  if (templateCodeOwnerOf(selectedId) !== undefined) {
+    const range = templateCodeSelectionOf(model.nodes, selectedId)?.range;
+    return range !== undefined && range.to <= sourceLength ? range : undefined;
   }
   const node = sourceNodeById(model.nodes, selectedId);
   return node ? sourceRangeForNode(node, sourceLength) : undefined;
@@ -109,6 +115,73 @@ export function componentSourceRanges(nodes: readonly EditorNode[], source: stri
     }
   }
   return ranges;
+}
+
+/** A selection as "Add to chat" takes it: the code as it reads now, its lines, and the element it is, if it is one. */
+export interface SourceSelection {
+  readonly code: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly element: string | undefined;
+}
+
+/** The text a person selected in the editor, exactly. */
+export function textSelectionOf(source: string, range: SourceRange): SourceSelection | undefined {
+  if (range.from < 0 || range.to <= range.from || range.to > source.length) {
+    return undefined;
+  }
+  const code = source.slice(range.from, range.to);
+  return { code, startLine: sourceLineAt(source, range.from), endLine: sourceLineAt(source, range.to - 1), element: undefined };
+}
+
+/** What the Code panel asks to add: the text selected in the editor, or the selected element. */
+export type CodeAddRequest = { readonly kind: 'text'; readonly selection: SourceSelection } | { readonly kind: 'node'; readonly id: string };
+
+/** Whether node `id` has code of its own in the open file, and what to call it: a component's name, an element's `<tag>`. */
+export function offeredNodeOf(model: EditorModel | undefined, id: string): { readonly name: string | undefined } | undefined {
+  if (model === undefined) {
+    return undefined;
+  }
+  if (id === 'frontmatter') {
+    return { name: undefined };
+  }
+  const node = sourceNodeById(model.nodes, id);
+  // A chunk group's code is in another file.
+  if (node === undefined || node.kind === 'chunk-group') {
+    return undefined;
+  }
+  return { name: node.kind === 'component' ? node.name : node.kind === 'element' ? `<${node.name}>` : undefined };
+}
+
+/**
+ * Node `id`'s own code: from the start of its first line when only the indent precedes it, so the code reads as
+ * it is laid out. Undefined for a node with no code of its own, or one whose place no longer matches the source (an
+ * edit the tree has not read yet): a wrong slice would be worse than none.
+ */
+export function nodeSelectionOf(source: string, model: EditorModel | undefined, id: string | undefined, path: string): SourceSelection | undefined {
+  const range = sourceRangeForSelection(model, id, source.length);
+  if (model === undefined || id === undefined || range === undefined || range.to <= range.from) {
+    return undefined;
+  }
+  const node = id === 'frontmatter' ? undefined : sourceNodeById(model.nodes, id);
+  const tagged = node?.kind === 'element' || node?.kind === 'component';
+  // Markdown writes its elements in its own syntax; anywhere else a tag's code opens with the tag.
+  if (tagged && !/\.mdx?$/iu.test(path) && !source.startsWith(`<${node.name}`, range.from)) {
+    return undefined;
+  }
+  // A text node runs from tag to tag, with the line breaks around its words: those are not part of the selection.
+  const own = node?.kind === 'text' ? trimmedRange(source, range) : range;
+  const lineStart = source.lastIndexOf('\n', own.from - 1) + 1;
+  const from = own.from > 0 && /^[ \t]*$/u.test(source.slice(lineStart, own.from)) ? lineStart : own.from;
+  const selection = textSelectionOf(source, { from, to: own.to });
+  return selection === undefined ? undefined : { ...selection, element: tagged ? node.name : undefined };
+}
+
+function trimmedRange(source: string, range: SourceRange): SourceRange {
+  const code = source.slice(range.from, range.to);
+  const from = range.from + (code.length - code.trimStart().length);
+  const to = range.to - (code.length - code.trimEnd().length);
+  return { from, to: Math.max(from, to) };
 }
 
 export function sourceLineLabel(source: string, range: SourceRange | undefined): string | undefined {

@@ -49,7 +49,7 @@ interface StickyGeometry {
   readonly codeWidth: number;
 }
 
-/** Colours a line from the syntax tree, with the classes the code below it has. */
+/** Colors a line from the syntax tree, with the classes the code below it has. */
 function stickyTreeSpans(state: EditorState, from: number, to: number): readonly StickyLineSpan[] {
   assert(from <= to, 'stickyTreeSpans: the range keeps its order');
   const spans: StickyLineSpan[] = [];
@@ -113,7 +113,7 @@ class StickyScrollView implements PluginValue {
   }
 
   update(update: ViewUpdate): void {
-    // Any transaction can change a line's text or its colours, and highlighting
+    // Any transaction can change a line's text or its colors, and highlighting
     // arrives on its own. A selection change is the only frequent one, and redrawing
     // at most six short lines is cheaper than deciding it was not needed.
     if (update.transactions.length > 0) {
@@ -225,7 +225,7 @@ const stickyTheme = EditorView.baseTheme({
   '.cm-sticky-stack': {
     position: 'absolute',
     top: 0,
-    left: 0,
+    left: 0, // physical: code is forced left to right
     width: '100%',
     overflow: 'clip',
     boxShadow: '0 2px 5px rgba(0, 0, 0, 0.3)',
@@ -233,7 +233,7 @@ const stickyTheme = EditorView.baseTheme({
   '.cm-sticky-row': {
     position: 'absolute',
     top: 0,
-    left: 0,
+    left: 0, // physical: code is forced left to right
     display: 'flex',
     width: '100%',
     backgroundColor: 'var(--bg-panel)',
@@ -242,7 +242,7 @@ const stickyTheme = EditorView.baseTheme({
   '.cm-sticky-row:hover .cm-sticky-code': { backgroundColor: 'rgba(255, 255, 255, 0.04)' },
   '.cm-gutters.cm-sticky-gutter': {
     position: 'sticky',
-    left: 0,
+    left: 0, // physical: code is forced left to right
     flex: 'none',
     display: 'block',
   },

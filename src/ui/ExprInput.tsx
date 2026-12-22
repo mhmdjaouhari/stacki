@@ -17,6 +17,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { autocompletion, completionKeymap } from '@codemirror/autocomplete';
 import { appTheme, appHighlight } from './CodeEditor';
+import { snippetTarget, useFieldFormat } from './codeFormat/fieldFormat';
 
 // The data inside an expression, drawn as chips. They are marks, not widgets:
 // the text underneath stays text, so the value is always exactly what is typed
@@ -180,6 +181,8 @@ export interface ExprInputProps {
    * module does not know: a style attribute's declarations (StyleEditor.tsx).
    */
   readonly syntax?: Extension | undefined;
+  /** More of the caller's own editor behaviour, set once as the field mounts (CSS chips). */
+  readonly extensions?: Extension | undefined;
   /** The field's accessible name, for a field no <label> wraps. */
   readonly ariaLabel?: string;
 }
@@ -202,11 +205,16 @@ function EditableExprInput(props: ExprInputProps) {
   latest.current = props;
   const [initial] = useState(() => props);
   const codeView = useRef(exprCodeView(initial, initial.value ?? ''));
+  // Format (Shift+Alt+F) in a code popup: a field of several lines of script formats as an expression with the
+  // project's formatter (docs/formatting.md). A one-line field, markup and a caller's own syntax are left alone.
+  const formatExtension = useFieldFormat(() =>
+    initial.multiline === true && initial.language !== 'html' && initial.syntax === undefined ? snippetTarget('expression', 'typescript') : undefined,
+  );
   useEffect(() => {
     const parent = hostRef.current;
     assert(parent !== null, 'ExprInput: mounted host exists');
     assert(view.current === undefined, 'ExprInput: only one editor owns the host');
-    const editor = exprCreate(parent, initial, { latest, view, touched, codeView });
+    const editor = exprCreate(parent, { ...initial, extensions: [initial.extensions ?? [], formatExtension] }, { latest, view, touched, codeView });
     view.current = editor;
     if (initial.autoFocus) {
       editor.focus();
@@ -215,7 +223,7 @@ function EditableExprInput(props: ExprInputProps) {
       editor.destroy();
       view.current = undefined;
     };
-  }, [initial]);
+  }, [initial, formatExtension]);
   useExprAPI(props.apiRef, { latest, view, touched, codeView });
   // External edits replace the document, so they also invalidate chip ranges.
   useEffect(() => {
@@ -240,11 +248,15 @@ function EditableExprInput(props: ExprInputProps) {
 }
 
 // A multi-line field shows its indentation as tabs, as every code editor does.
-// A field with chips or an API is the exception: their offsets are offsets into
-// the value, so that field's document has to be the value byte for byte.
+// A field with a single chip is the exception, and so is a one-line value in a
+// field with chips or an API: there the document is the value byte for byte.
 function exprCodeView(initial: ExprInputProps, value: string): CodeView {
-  const plain = !initial.multiline || initial.chip !== undefined || initial.chipsOf !== undefined || initial.apiRef !== undefined;
-  return plain ? sourceCodeView(value) : openCodeView(value, { extent: 'document', classify: codeLineClassifier(initial.language) });
+  const addressed = initial.chipsOf !== undefined || initial.apiRef !== undefined;
+  // Several lines are always laid out to read, whether or not the field takes new ones.
+  const plain = initial.chip !== undefined || ((!initial.multiline || addressed) && !value.includes('\n'));
+  // Code of several lines is shown without the indent the file nests its later lines at; an edit writes it back.
+  const extent = value.includes('\n') ? 'block' : 'document';
+  return plain ? sourceCodeView(value) : openCodeView(value, { extent, classify: codeLineClassifier(initial.language) });
 }
 
 function exprCreate(parent: HTMLElement, initial: ExprInputProps, refs: ExprRefs): EditorView {
@@ -270,6 +282,7 @@ function exprCreate(parent: HTMLElement, initial: ExprInputProps, refs: ExprRefs
         chipsOfField,
         chipField,
         chipsAreAtomic,
+        initial.extensions ?? [],
         appTheme,
         appHighlight,
         ...((initial.wrap ?? true) ? [EditorView.lineWrapping] : []),
@@ -407,7 +420,7 @@ function useExprAPI(apiRef: ExprInputProps['apiRef'], refs: ExprRefs): void {
       return;
     }
     apiRef.current = {
-      replaceRange: (from, to, text) => exprReplace(refs.view.current, from, to, text),
+      replaceRange: (from, to, text) => (exprReplace(refs.view.current, from, to, text) === undefined ? undefined : refs.codeView.current.source),
       insert: (text) => {
         const view = refs.view.current;
         if (!view) {
@@ -415,9 +428,9 @@ function useExprAPI(apiRef: ExprInputProps['apiRef'], refs: ExprRefs): void {
         }
         const end = view.state.doc.length;
         const { from, to } = refs.touched.current ? view.state.selection.main : { from: end, to: end };
-        const value = exprReplace(view, from, to, text);
+        exprReplace(view, from, to, text);
         view.focus();
-        return value;
+        return refs.codeView.current.source;
       },
     };
     return () => {

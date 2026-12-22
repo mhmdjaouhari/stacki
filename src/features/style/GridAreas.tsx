@@ -7,6 +7,7 @@ import { parseAreas, serializeAreas, areaLabel, nextAreaName, type GridArea, typ
 import { type SetProp, type ClearProp, type LabelProps, resolvedValue, PlusIcon, TrashIcon } from './GridSettingsKit';
 import { TrackPopover } from './TrackEditor';
 import { useTranslate } from '../../lib/i18n/useTranslate';
+import { commitInPlace } from './model/commitStyleInPlace';
 
 // A crosshair marker for area rows (Webflow's area glyph).
 export const AreaIcon = () => (
@@ -53,7 +54,7 @@ export function AreaNameInput({ value, busy, onCommit }: { value: string; busy: 
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
-          event.currentTarget.blur();
+          commitInPlace(event.currentTarget);
         }
       }}
     />
@@ -96,7 +97,7 @@ export function AreaNumberInput({ value, ariaLabel, busy, onCommit }: { value: n
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
-          event.currentTarget.blur();
+          commitInPlace(event.currentTarget);
           return;
         }
         if (event.key === 'ArrowUp') {
@@ -192,7 +193,7 @@ export function AreasSection({ setProp, labels }: { setProp: SetProp; labels: La
           className="embed-editor_icon-btn"
           onClick={edits.add}
           disabled={busy}
-          title={translate('style.gridAreas.addArea')}
+          data-tooltip={translate('style.gridAreas.addArea')}
           aria-label={translate('style.gridAreas.addArea')}
         >
           <PlusIcon />
@@ -285,7 +286,7 @@ export function AreaRow({ area, busy, edits }: { area: GridArea; busy: boolean; 
             className={'embed-editor_grid-track-action ' + 'embed-editor_grid-track-action-danger'}
             onClick={() => edits.remove(area.name)}
             disabled={busy}
-            title={translate('style.gridAreas.removeArea')}
+            data-tooltip={translate('style.gridAreas.removeArea')}
             aria-label={translate('style.gridAreas.removeArea')}
           >
             <TrashIcon />

@@ -11,6 +11,7 @@ import {
   DEFAULT_PROJECT_ROLES,
   parseProjectRoles,
   parseProjectRolesSource,
+  rolesClaimed,
   serializeProjectRoles,
   type ProjectRole,
   type ProjectRoles,
@@ -215,8 +216,14 @@ function roleOptions(roles: ProjectRoles): readonly DropdownOption[] {
   return roles.roles.map((role) => ({ value: role.id, label: role.name }));
 }
 
-/** The least-privileged role someone is invited into by default: the non-admin role granting the fewest features. */
+/**
+ * The role someone is invited into by default: the least-privileged non-admin role (the fewest features), or admin while
+ * the file is unclaimed, since its first member must be an admin (projectRoles.ts `adminMembershipRefusal`).
+ */
 export function defaultInviteRole(roles: ProjectRoles): string {
+  if (!rolesClaimed(roles)) {
+    return ADMIN_ROLE_ID;
+  }
   const others = roles.roles.filter((role) => role.id !== ADMIN_ROLE_ID);
   const least = [...others].sort((first, second) => first.access.length - second.access.length)[0];
   return least?.id ?? ADMIN_ROLE_ID;
@@ -258,7 +265,7 @@ function RoleSection(props: {
         const shown = friendlyMember(member);
         return (
           <div key={member} className="roles-view-member">
-            <span className="roles-view-who" title={member}>
+            <span className="roles-view-who" data-tooltip={member}>
               <ProviderIcon provider={shown.provider} />
               <span>{shown.label}</span>
               {identityKey(member) === identityKey(info.me) && <span className="roles-view-you">{translate('roles.studio.you')}</span>}
@@ -274,7 +281,7 @@ function RoleSection(props: {
                 <button
                   type="button"
                   className="ghost"
-                  title={translate('roles.studio.remove', { name: shown.label })}
+                  data-tooltip={translate('roles.studio.remove', { name: shown.label })}
                   aria-label={translate('roles.studio.remove', { name: shown.label })}
                   onClick={() => void props.onRemove(member)}
                 >
@@ -459,7 +466,7 @@ function PasskeyAdmin(props: { readonly view: PasskeyView; readonly now: () => n
                 <button
                   type="button"
                   className="ghost"
-                  title={translate('roles.studio.lockHint')}
+                  data-tooltip={translate('roles.studio.lockHint')}
                   onClick={() => props.onCommand({ action: 'lock', handle: person.handle })}
                 >
                   {translate('roles.studio.lock')}

@@ -1,3 +1,4 @@
+import { PLATFORM_LIMITS } from '../../../vendor/stacki/shared/core/limits';
 // The server's half of hidden components (shared/properties/componentAccess.ts): the browser leaves a
 // hidden component out of its palette, but only this check holds against a modified client. It refuses
 // an `insert` action whose component the role hides, and a text edit that introduces an import of one,
@@ -9,7 +10,7 @@
 // package's, has nothing to hide by and passes.
 import { assert } from '../../../vendor/stacki/shared/core/assert';
 import { err, ok, type Result } from '../../../vendor/stacki/shared/core/result';
-import { componentVisible } from '../../../vendor/stacki/shared/properties/componentAccess';
+import { componentAddable } from '../../../vendor/stacki/shared/properties/componentAccess';
 import type { RoleView } from '../../../vendor/stacki/shared/properties/projectRoles';
 import { resolveImport, type ComponentImport } from '../source/imports';
 import type { TreeAction } from '../source/source';
@@ -21,7 +22,7 @@ export interface ComponentHiddenError {
 }
 
 /** Import specifiers one source may hold before the scan stops: far past any page, so a hostile text cannot stall the room. */
-const IMPORT_SCAN_MAX = 2000;
+const IMPORT_SCAN_MAX = PLATFORM_LIMITS.arrayLengthMax;
 
 /** Whether `role` may run `action` on `documentFile`. Only an `insert` names a component to add. */
 export function checkComponentInsert(
@@ -68,7 +69,9 @@ function checkSpecifier(
   configured: readonly ComponentImport[],
 ): Result<undefined, ComponentHiddenError> {
   const file = resolveImport(documentFile, specifier, configured);
-  if (file === undefined || componentVisible(role.componentRules, file)) {
+  // The shared rule (componentAccess.ts, `componentOffer`): an admin's hidden component is only out of their search, so
+  // adding it by hand passes here; every other role is refused.
+  if (file === undefined || componentAddable(role, file)) {
     return ok(undefined);
   }
   assert(file.length > 0, 'A refused component has a file');

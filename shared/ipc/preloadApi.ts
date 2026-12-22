@@ -11,6 +11,9 @@ interface InvokeChannels {
   readonly createInstruction: 'instructions:create';
   readonly createInstructionFolder: 'instructions:createFolder';
   readonly revealInstruction: 'instructions:reveal';
+  readonly listAgents: 'agents:list';
+  readonly saveAgent: 'agents:save';
+  readonly deleteAgent: 'agents:delete';
   readonly projectMetadata: 'project:metadata';
   readonly writeProjectMetadata: 'project:writeMetadata';
   readonly pickProjectFolder: 'project:pickFolder';
@@ -19,9 +22,20 @@ interface InvokeChannels {
   readonly studioStatus: 'studio:status';
   readonly installStudio: 'studio:install';
   readonly setStudioAuth: 'studio:setAuth';
-  readonly openProjectDialog: 'project:openDialog';
+  readonly upgradeStudio: 'studio:upgrade';
+  readonly studioUpgradeCheck: 'studio:upgradeCheck';
+  readonly restoreStudio: 'studio:restore';
   readonly createAstroProject: 'project:createAstro';
   readonly parentDialog: 'project:parentDialog';
+  readonly openSiteDialog: 'project:openSiteDialog';
+  readonly checkAstroCopy: 'project:checkAstroCopy';
+  readonly createAstroCopy: 'project:createAstroCopy';
+  readonly inspectFolder: 'project:inspectFolder';
+  readonly takeOpenedFolders: 'project:takeOpenedFolders';
+  readonly takeDeepLinks: 'deepLink:take';
+  readonly answerDeepLink: 'deepLink:answer';
+  readonly projectOpenLink: 'deepLink:projectLink';
+  readonly designSession: 'design:session'; // Design mode (experimental): docs/design-mode/REMOVE.md
   readonly createStarter: 'project:createStarter';
   readonly scanProject: 'project:scan';
   readonly listProjectClasses: 'project:classes';
@@ -29,6 +43,7 @@ interface InvokeChannels {
   readonly listAssets: 'assets:list';
   readonly pickUploadAssets: 'assets:pickUpload';
   readonly uploadAssets: 'assets:upload';
+  readonly importPastedImages: 'assets:importPasted';
   readonly moveAsset: 'assets:move';
   readonly convertAsset: 'assets:convert';
   readonly renameAsset: 'assets:rename';
@@ -49,6 +64,8 @@ interface InvokeChannels {
   readonly deleteCms: 'cms:delete';
   readonly cmsUsage: 'cms:usage';
   readonly cmsAssetRef: 'cms:assetRef';
+  readonly cmsConstants: 'cms:constants';
+  readonly editCmsConstants: 'cms:editConstants';
   readonly resolveImport: 'project:resolveImport';
   readonly cmsMeta: 'cms:meta';
   readonly contentConfig: 'content:config';
@@ -74,6 +91,7 @@ interface InvokeChannels {
   readonly renameContentEntry: 'content:rename';
   readonly contentRemoteRead: 'content:remoteRead';
   readonly contentRemoteEdit: 'content:remoteEdit';
+  readonly restSourceRequest: 'cmsRest:request';
   readonly setCmsMeta: 'cms:setMeta';
   readonly listRecents: 'recents:list';
   readonly addRecent: 'recents:add';
@@ -110,6 +128,15 @@ interface InvokeChannels {
   readonly removePages: 'page:removeMany';
   readonly readPageTemplate: 'page:readTemplate';
   readonly retargetPageTemplate: 'page:retargetTemplate';
+  readonly setPageRendering: 'page:setRendering';
+  readonly planRenderingAdapter: 'page:planAdapter';
+  readonly addRenderingAdapter: 'page:addAdapter';
+  readonly readSiteHosting: 'site:readHosting';
+  readonly planSiteHosting: 'site:planHosting';
+  readonly applySiteHosting: 'site:applyHosting';
+  readonly readSiteIntegrations: 'site:readIntegrations';
+  readonly planSiteIntegration: 'site:planIntegration';
+  readonly applySiteIntegration: 'site:applyIntegration';
   readonly createPageFolder: 'pagefolder:create';
   readonly renamePageFolder: 'pagefolder:rename';
   readonly deletePageFolder: 'pagefolder:delete';
@@ -135,7 +162,58 @@ interface InvokeChannels {
   readonly pendingStyleMove: 'styleMove:pending';
   readonly resolveStyleMove: 'styleMove:resolve';
   readonly dynamicPaths: 'page:dynamicPaths';
+  readonly dynamicComponents: 'page:dynamicComponents';
   readonly emDashProject: 'emdash:project';
+  readonly readSeo: 'seo:read';
+  readonly changeSeo: 'seo:change';
+  readonly setUpSeo: 'seo:setUp';
+  readonly revertSeo: 'seo:revert';
+  readonly readSeoSource: 'seo:readSource';
+  readonly saveSeoSource: 'seo:saveSource';
+  readonly readFonts: 'fonts:read';
+  readonly inspectFonts: 'fonts:inspect';
+  readonly chooseFonts: 'fonts:choose';
+  readonly previewFontSetup: 'fonts:preview';
+  readonly setUpFont: 'fonts:setUp';
+  readonly revertFonts: 'fonts:revert';
+  readonly previewFontChange: 'fonts:previewChange';
+  readonly changeFont: 'fonts:change';
+  readonly recoverFonts: 'fonts:recover';
+  readonly fontCatalog: 'fonts:catalog';
+  readonly fontPackages: 'fonts:packageFonts';
+  readonly previewOnlineFont: 'fonts:onlinePreview';
+  readonly fontSample: 'fonts:sample';
+  readonly fontCapabilities: 'fonts:capabilities';
+  readonly fontFileSample: 'fonts:fileSample';
+  readonly readRedirects: 'redirects:read';
+  readonly previewRedirects: 'redirects:preview';
+  readonly changeRedirects: 'redirects:change';
+  readonly revertRedirects: 'redirects:revert';
+  readonly readRedirectsSource: 'redirects:readSource';
+  readonly saveRedirectsSource: 'redirects:saveSource';
+  readonly traceSetting: 'trace:read';
+  readonly previewTracedLiteral: 'trace:preview';
+  readonly changeTracedLiteral: 'trace:change';
+  readonly revertTracedLiteral: 'trace:revert';
+  readonly readConfigOptions: 'config:read';
+  readonly previewConfigOptions: 'config:preview';
+  readonly changeConfigOptions: 'config:change';
+  readonly revertConfigOptions: 'config:revert';
+  readonly readConfigSource: 'config:readSource';
+  readonly saveConfigSource: 'config:saveSource';
+  readonly readPackages: 'packages:read';
+  readonly consentPackages: 'packages:consent';
+  readonly checkPackages: 'packages:check';
+  readonly searchPackages: 'packages:search';
+  readonly packageDetails: 'packages:details';
+  readonly packageFlags: 'packages:flags';
+  readonly planPackageChange: 'packages:plan';
+  readonly startPackageChange: 'packages:start';
+  readonly packageJob: 'packages:job';
+  readonly cancelPackageChange: 'packages:cancel';
+  readonly readSeoGenerated: 'seo:generated';
+  readonly buildSeo: 'seo:build';
+  readonly cancelSeoBuild: 'seo:cancelBuild';
   readonly emDashInstallPlan: 'emdash:installPlan';
   readonly emDashInstall: 'emdash:install';
   readonly emDashInstallCancel: 'emdash:installCancel';
@@ -150,6 +228,9 @@ interface InvokeChannels {
   readonly diagnoseDev: 'dev:diagnose';
   readonly inspectDevPage: 'dev:inspect';
   readonly probeDevPage: 'dev:probe';
+  readonly devNetwork: 'dev:network';
+  readonly setDevNetwork: 'dev:setNetwork';
+  readonly restartDevServer: 'dev:restartServer';
   readonly listStyleFiles: 'style:listFiles';
   readonly listAstroStyleFiles: 'style:listAstroStyles';
   readonly readStyleFile: 'style:readFile';
@@ -184,6 +265,13 @@ interface InvokeChannels {
   readonly gitRepositories: 'git:repositories';
   readonly gitClone: 'git:clone';
   readonly gitConnect: 'git:connect';
+  readonly githubStartStatus: 'github:startStatus';
+  readonly githubStartRepositories: 'github:startRepositories';
+  readonly githubStartInspect: 'github:startInspect';
+  readonly githubStartCreate: 'github:startCreate';
+  readonly ensureDependencies: 'deps:ensure';
+  readonly retryDependencies: 'deps:retry';
+  readonly dependencyOutput: 'deps:output';
   readonly publishStart: 'publish:start';
   readonly publishState: 'publish:state';
   readonly publishAvailability: 'publish:availability';
@@ -191,11 +279,15 @@ interface InvokeChannels {
   readonly publishingRepositories: 'publish:repository';
   readonly discoverPublishing: 'publish:discover';
   readonly publishingAccount: 'publish:account';
+  readonly setUpPublishWorker: 'publish:workerSetup';
+  readonly createNetlifySite: 'publish:netlifySite';
+  readonly publishingCustomHost: 'publish:custom';
   readonly cmsConnections: 'cmsConnections:list';
   readonly saveCmsConnection: 'cmsConnections:save';
   readonly removeCmsConnection: 'cmsConnections:remove';
   readonly checkCmsConnection: 'cmsConnections:check';
   readonly sanityLogin: 'cmsConnections:sanityLogin';
+  readonly sanitySite: 'cmsConnections:sanitySite';
   readonly remoteCollections: 'cmsRemote:collections';
   readonly remoteDocuments: 'cmsRemote:documents';
   readonly remoteDocument: 'cmsRemote:document';
@@ -257,6 +349,7 @@ interface InvokeChannels {
   readonly discoverMediaAccounts: 'mediaHosting:discover';
   readonly connectMediaAccount: 'mediaHosting:connectAccount';
   readonly listHostedMedia: 'mediaHosting:list';
+  readonly startVideoUpload: 'mediaHosting:videoUpload';
   readonly pickUploadHostedMedia: 'mediaHosting:pickUpload';
   readonly uploadHostedMedia: 'mediaHosting:upload';
   readonly createHostedFolder: 'mediaHosting:createFolder';
@@ -278,20 +371,33 @@ interface InvokeChannels {
   readonly aiChatUpdate: 'ai:chatUpdate';
   readonly aiChatDelete: 'ai:chatDelete';
   readonly aiChatRead: 'ai:chatRead';
+  readonly aiChatImage: 'ai:chatImage';
   readonly aiPrompt: 'ai:prompt';
   readonly aiSteer: 'ai:steer';
   readonly aiCompact: 'ai:compact';
+  readonly aiPinsRead: 'ai:pinsRead';
+  readonly aiPinsWrite: 'ai:pinsWrite';
+  readonly aiAutoCompactGet: 'ai:autoCompactGet';
+  readonly aiAutoCompactSet: 'ai:autoCompactSet';
   readonly aiChatFork: 'ai:chatFork';
+  readonly aiExternalSessions: 'ai:externalSessions';
+  readonly aiChatImport: 'ai:chatImport';
   readonly aiChatMove: 'ai:chatMove';
   readonly aiSections: 'ai:sections';
   readonly aiDiff: 'ai:diff';
   readonly aiMentions: 'ai:mentions';
+  readonly aiScreenshot: 'ai:screenshot';
+  readonly aiRecord: 'ai:record';
   readonly aiCancel: 'ai:cancel';
+  readonly aiElicitation: 'ai:elicitation';
+  readonly aiChatCatchUp: 'ai:chatCatchUp';
   readonly aiPermission: 'ai:permission';
   readonly aiSetOption: 'ai:setOption';
   readonly aiRemember: 'ai:remember';
   readonly aiReview: 'ai:review';
   readonly aiSetup: 'ai:setup';
+  readonly aiMcpAuth: 'ai:mcpAuth';
+  readonly aiBilling: 'ai:billing';
   readonly startTerminal: 'terminal:start';
   readonly resizeTerminal: 'terminal:resize';
   readonly closeTerminal: 'terminal:close';
@@ -300,6 +406,11 @@ interface InvokeChannels {
   readonly setLocale: 'locale:set';
   readonly readUpdateState: 'update:read';
   readonly actOnUpdate: 'update:act';
+  readonly dictationStatus: 'dictation:status';
+  readonly dictationDownload: 'dictation:download';
+  readonly dictationCancel: 'dictation:cancel';
+  readonly dictationRemove: 'dictation:remove';
+  readonly dictationReveal: 'dictation:reveal';
   readonly microphoneOpenSettings: 'microphone:openSettings';
   readonly microphoneRequest: 'microphone:request';
   readonly microphoneStatus: 'microphone:status';
@@ -307,6 +418,31 @@ interface InvokeChannels {
   readonly nativePaste: 'native:paste';
   readonly nativeUndo: 'native:undo';
   readonly nativeRedo: 'native:redo';
+  readonly codeIntel: 'codeIntel:request';
+  readonly codeFormat: 'code:format';
+  readonly listFiles: 'files:list';
+  readonly readFile: 'files:read';
+  readonly writeFile: 'files:write';
+  readonly createFileEntry: 'files:create';
+  readonly renameFileEntry: 'files:rename';
+  readonly transferFileEntries: 'files:transfer';
+  readonly trashFileEntries: 'files:trash';
+  readonly importFileEntries: 'files:import';
+  readonly revealFileEntry: 'files:reveal';
+  readonly findFiles: 'files:find';
+  readonly watchFiles: 'files:watch';
+  readonly fileGitStatus: 'files:gitStatus';
+  readonly fileCommittedText: 'files:committedText';
+  readonly guardFilesClose: 'files:guardClose';
+  readonly allowFilesClose: 'files:allowClose';
+  readonly formatInfo: 'format:info';
+  readonly addAstroSupport: 'format:addAstroSupport';
+  readonly lintAuditsStatus: 'lintAudits:status';
+  readonly runLintAudits: 'lintAudits:run';
+  readonly cancelLintAudits: 'lintAudits:cancel';
+  readonly planLintAudits: 'lintAudits:plan';
+  readonly applyLintAudits: 'lintAudits:apply';
+  readonly revertLintAudits: 'lintAudits:revert';
 }
 
 type InvokeSurface = {
@@ -330,6 +466,8 @@ export type PreloadBridge = InvokeSurface & {
   readonly onAiAgentStatus: (callback: (data: unknown) => void) => () => void;
   /** A guided setup step moved on (shared/ipc/aiChat.ts SetupState). */
   readonly onAiSetup: (callback: (data: unknown) => void) => () => void;
+  /** A server sign-in moved on (shared/properties/mcp.ts McpAuthPush). */
+  readonly onAiMcpAuth: (callback: (data: unknown) => void) => () => void;
   readonly terminalClipboardImage: (bytes: Uint8Array, mime: string) => Promise<unknown>;
   readonly onAssetsChanged: (callback: () => void) => () => void;
   /** `.stacki/apps/` changed: the folders whose files moved (shared/properties/appFolders.ts AppFoldersChange). */
@@ -343,8 +481,14 @@ export type PreloadBridge = InvokeSurface & {
   readonly onDevLog: (callback: (data: unknown) => void) => () => void;
   readonly onPreviewFailed: (callback: (data: unknown) => void) => () => void;
   readonly onDevExit: (callback: (data: unknown) => void) => () => void;
+  /** Main restarting the dev server on purpose (shared/ipc/devRestart.ts, parseDevRestartNotice). */
+  readonly onDevRestart: (callback: (data: unknown) => void) => () => void;
+  /** A project change a running dev server never loads, or a package install (shared/ipc/devServerControl.ts, parseDevProjectChange). */
+  readonly onDevProjectChange: (callback: (data: unknown) => void) => () => void;
   readonly onProgress: (callback: (data: unknown) => void) => () => void;
   readonly onStudioProgress: (callback: (data: unknown) => void) => () => void;
+  /** Bytes of the dictation model received so far (shared/properties/voice/dictationModel.ts, parseDownloadProgress). */
+  readonly onDictationProgress: (callback: (data: unknown) => void) => () => void;
   /** The update popup's state changed (shared/ipc/updateState.ts UpdateState). */
   readonly onUpdateState: (callback: (data: unknown) => void) => () => void;
   readonly onAppShareProgress: (callback: (data: unknown) => void) => () => void;
@@ -352,9 +496,19 @@ export type PreloadBridge = InvokeSurface & {
   readonly onAppPersonChanged: (callback: () => void) => () => void;
   readonly onAppAuthChanged: (callback: (data: unknown) => void) => () => void;
   readonly onCreateLog: (callback: (data: unknown) => void) => () => void;
+  /** The dependency install on open moved on (shared/ipc/dependencyInstall.ts, parseDependencyStateNotice). */
+  readonly onDependencyState: (callback: (data: unknown) => void) => () => void;
+  /** A folder the app's icon or a second launch handed over while the window listens (shared/ipc/folderOpen.ts FolderOpenChoice). */
+  readonly onFolderOpened: (callback: (data: unknown) => void) => () => void;
+  /** An offer or a notice about a `stacki://` link, while the window listens (shared/ipc/deepLinkChannel.ts DeepLinkMessage). */
+  readonly onDeepLink: (callback: (data: unknown) => void) => () => void;
   readonly onEmDashInstallLog: (callback: (data: unknown) => void) => () => void;
   readonly onFsChanged: (callback: (data: unknown) => void) => () => void;
   /** A Markdown file the Instructions panel lists changed outside the app, or the hidden paths did: `{ files }`, project-relative. */
   readonly onInstructionsChanged: (callback: (data: unknown) => void) => () => void;
   readonly onMenu: (channel: string, callback: (data?: unknown) => void) => () => void;
+  /** Folders the Files panel follows changed on disk (shared/ipc/fileExplorer.ts parseFilesChanged). */
+  readonly onFilesChanged: (callback: (data: unknown) => void) => () => void;
+  /** The window wants to close while the Files editor holds unsaved text: settle it, then answer `files:allowClose`. */
+  readonly onFilesCloseRequested: (callback: () => void) => () => void;
 };

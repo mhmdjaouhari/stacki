@@ -1,10 +1,21 @@
+import { parseStudioChunkPath, studioChunkContentType, STUDIO_CHUNK_CACHE_CONTROL } from '../shared/studioChunks';
 import { PublishIdleGuard } from './publishIdleGuard';
+import { releaseAbandonedResponse } from './abandonedResponse';
 import { updateRoutes } from './updateRoutes';
 import { isStudioAPI, studioError } from './apiResponse';
 import { Container } from '@cloudflare/containers';
 import { authRoutes, installedProviderName } from '../features/auth/authRoutes';
 import { loginPage } from '../features/auth/loginPage';
-import { mayEdit, mayManage, memberAliases, mintSession, principalFromToken, readPrincipal, SESSION_COOKIES } from '../features/auth/authRuntime';
+import {
+  mayEdit,
+  mayManage,
+  memberAliases,
+  mintSession,
+  principalFromToken,
+  readPrincipal,
+  SESSION_COOKIES,
+  type AuthRuntime,
+} from '../features/auth/authRuntime';
 import { SESSION_LIFETIME_MS, SESSION_LIFETIME_SECONDS } from '../features/auth/principalSession';
 import type { Principal } from '../features/auth/authProvider';
 import { activeAuthRuntime, passkeyStoreFor } from './activeAuthRuntime';
@@ -15,6 +26,9 @@ import { routeLogin } from '../features/auth/loginRoute';
 import { cookie, previewSessionCookie } from '../features/auth/session';
 import type { Environment } from './environment';
 import { internal } from './internalRoutes';
+import { GITHUB_PUSH_INTERNAL_PATH, GITHUB_PUSH_PATH, GITHUB_WEBHOOK_PATH } from '../features/history/gitWorkspaceContract';
+import { GitHubFollowLoop } from './githubFollowLoop';
+import { githubWebhookRoute } from './gitWorkspaceRoutes';
 import { claimLoginAttempt, LoginAttempts } from '../features/auth/loginAttempts';
 import { warmupRequest } from './warmupRequest';
 import { isStudioFont } from '../shared/studioAssets';
@@ -23,6 +37,7 @@ import { CmsUnavailable, cmsForwarded } from '../features/cms/cmsConnectionVault
 import { mediaConnectionRoute } from './mediaConnectionRoutes';
 import { mediaForwarded } from '../features/assets/mediaConnectionVault';
 import { appFileLinkRoute, appFileRedirect } from './appFileRoutes';
+import { clientDiagnosticsRoute } from './clientDiagnostics';
 import { StartupLog, type ContainerPhase } from '../features/startup/startupLog';
 import { parseStartupReport, STARTUP_LIMITS } from '../features/startup/startupStages';
 
@@ -38,12 +53,15 @@ export class PreviewContainer extends Container<Environment> {
   private readonly publishIdle = new PublishIdleGuard();
   private readonly startup = new StartupLog();
   // The authentication runtime inside the Durable Object: it alone has the storage passkeys live in.
-  private runtime() {
-    return activeAuthRuntime(this.env, { storage: durableStorage(this.ctx.storage) });
+  // Kept on the instance, not per environment: its storage is this instance's alone (activeAuthRuntime.ts).
+  private authRuntime: AuthRuntime | undefined;
+  private runtime(): AuthRuntime {
+    this.authRuntime ??= activeAuthRuntime(this.env, { storage: durableStorage(this.ctx.storage) });
+    return this.authRuntime;
   }
   /** Worker to Durable Object: whether a passkey handle may still sign in and use Studio (a lock-out takes effect at once). */
   async passkeyHandleActive(handle: string): Promise<boolean> {
-    return passkeyStoreFor(this.env, durableStorage(this.ctx.storage)).handleActive(handle, Date.now());
+    return passkeyStoreFor(durableStorage(this.ctx.storage)).handleActive(handle, Date.now());
   }
   /** Worker to Durable Object: an admin command for passkeys. The Worker has already checked the session, origin and `canManage`. */
   async passkeyAdmin(
@@ -54,7 +72,7 @@ export class PreviewContainer extends Container<Environment> {
     if (!command.ok) {
       return { ok: false, error: command.error };
     }
-    const store = passkeyStoreFor(this.env, durableStorage(this.ctx.storage));
+    const store = passkeyStoreFor(durableStorage(this.ctx.storage));
     const outcome = await runPasskeyAdmin(store, command.value, { origin: this.env.STUDIO_ORIGIN, actor, nowMs: Date.now() });
     return outcome.ok ? { ok: true, result: outcome.value } : { ok: false, error: outcome.error };
   }
@@ -75,10 +93,14 @@ export class PreviewContainer extends Container<Environment> {
     if (startup) {
       return startup;
     }
+    const pushed = this.githubPushRoute(request);
+    if (pushed) {
+      return pushed;
+    }
     if ((await this.getState()).status !== 'healthy') {
       await this.startAndWaitForPorts(4350, { portReadyTimeoutMS: 600_000 });
     }
-    return super.fetch(request);
+    return releaseAbandonedResponse(request.signal, await super.fetch(request));
   }
   private async startupRoute(request: Request): Promise<Response | undefined> {
     const { pathname } = new URL(request.url);
@@ -111,6 +133,39 @@ export class PreviewContainer extends Container<Environment> {
       return Response.json(this.startup.view(phase), { headers: { 'Cache-Control': 'no-store' } });
     }
     return undefined;
+  }
+  // The Worker's word that GitHub's published branch moved. One follow runs at a time; pushes that arrive meanwhile
+  // make the running loop follow once more, for as long as they keep arriving (githubFollowLoop.ts), so none is dropped.
+  private readonly githubFollow = new GitHubFollowLoop(
+    () => this.followGitHubOnce(),
+    (event) => console.error('Studio could not follow GitHub', JSON.stringify(event)),
+  );
+  private githubPushRoute(request: Request): Response | undefined {
+    const { pathname } = new URL(request.url);
+    if (pathname !== GITHUB_PUSH_INTERNAL_PATH) {
+      return undefined;
+    }
+    if (request.method !== 'POST' || request.headers.get('x-studio-token') !== this.env.CONTAINER_TOKEN) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    this.githubFollow.request((loop) => this.ctx.waitUntil(loop));
+    return new Response(null, { status: 202 });
+  }
+  private async followGitHubOnce(): Promise<void> {
+    // A sleeping container is woken: it takes the push in and keeps its stored copy current for the next editor.
+    if ((await this.getState()).status !== 'healthy') {
+      await this.startAndWaitForPorts(4350, { portReadyTimeoutMS: 600_000 });
+    }
+    const response = await this.containerFetch(
+      new Request('http://localhost' + GITHUB_PUSH_PATH, {
+        method: 'POST',
+        headers: { 'x-studio-token': this.env.CONTAINER_TOKEN },
+        signal: AbortSignal.timeout(300_000),
+      }),
+      4350,
+    );
+    const answer = (await response.text()).slice(0, 300);
+    console.info('Studio followed GitHub', JSON.stringify({ status: response.status, answer }));
   }
   private async phase(): Promise<ContainerPhase> {
     const { status } = await this.getState();
@@ -151,19 +206,57 @@ export class PreviewContainer extends Container<Environment> {
     STUDIO_GITHUB_DEPLOY_ACCOUNT: this.env.GITHUB_DEPLOY_ACCOUNT ?? '',
     CLOUDFLARE_API_TOKEN: this.env.PUBLISH_CLOUDFLARE_API_TOKEN ?? '',
     VERCEL_TOKEN: this.env.PUBLISH_VERCEL_TOKEN ?? '',
+    NETLIFY_AUTH_TOKEN: this.env.PUBLISH_NETLIFY_TOKEN ?? '',
     PORT: '4350',
   };
 }
 export default {
   async fetch(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
     try {
-      return await route(request, environment, context);
+      const response = await route(request, environment, context);
+      logPreviewHost(request, environment, response);
+      return response;
     } catch (error) {
       console.error('Studio request failed', error instanceof Error ? error.message : 'Unknown');
       return studioError(request, 'Studio is restarting or temporarily unavailable. Please retry shortly.', 503);
     }
   },
 };
+// `wrangler tail` shows a request as Ok even when the answer is a 401 or 403, so what the preview
+// host answered for its page and entry is logged with its status. Paths only: no query, no token.
+// Each (path, status) is logged at most once per window, so a flood of probes or a retrying page
+// cannot fill the log; the table is bounded because the paths a visitor asks for are not.
+const PREVIEW_LOG_WINDOW_MS = 10_000;
+const PREVIEW_LOG_KEYS_MAX = 64;
+const previewLogged = new Map<string, number>();
+function logPreviewHost(request: Request, environment: Environment, response: Response) {
+  const url = new URL(request.url);
+  if (url.origin !== environment.PREVIEW_ORIGIN) {
+    return;
+  }
+  if (!(response.status >= 400 || url.pathname === '/__studio-entry' || url.pathname === '/' || url.pathname === '/studio/preview.js')) {
+    return;
+  }
+  const key = `${request.method} ${url.pathname} ${response.status}`;
+  const now = Date.now();
+  const last = previewLogged.get(key);
+  if (last !== undefined && now - last < PREVIEW_LOG_WINDOW_MS) {
+    return;
+  }
+  if (previewLogged.size >= PREVIEW_LOG_KEYS_MAX) {
+    previewLogged.clear();
+  }
+  previewLogged.set(key, now);
+  console.log(
+    'preview-host',
+    JSON.stringify({
+      path: url.pathname,
+      status: response.status,
+      method: request.method,
+    }),
+  );
+}
+
 async function route(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname.startsWith('/studio/internal/')) {
@@ -172,6 +265,10 @@ async function route(request: Request, environment: Environment, context: Execut
   const previewHost = url.origin === environment.PREVIEW_ORIGIN;
   if (!previewHost && url.origin !== environment.STUDIO_ORIGIN) {
     return new Response('Unknown studio host', { status: 404 });
+  }
+  // GitHub's push delivery carries no session; its signature is its proof (gitWorkspaceRoutes.ts).
+  if (!previewHost && url.pathname === GITHUB_WEBHOOK_PATH) {
+    return githubWebhookRoute(request, environment);
   }
   if (previewHost && url.pathname === '/__studio-entry') {
     return previewEntry(url, environment);
@@ -202,7 +299,7 @@ async function route(request: Request, environment: Environment, context: Execut
   if (answered) {
     return answered;
   }
-  const asset = !previewHost && studioAsset(request, environment);
+  const asset = !previewHost && (await studioAsset(request, environment));
   if (asset) {
     warmPreview(request, environment, identity, context);
     return asset;
@@ -230,6 +327,9 @@ async function workerRoute(request: Request, url: URL, environment: Environment,
   }
   if (url.pathname === '/studio/api/preview-url') {
     return previewURL(url, environment, identity);
+  }
+  if (url.pathname === '/studio/api/client-diagnostics') {
+    return clientDiagnosticsRoute(request, environment.DRAFTS, () => new Date().toISOString());
   }
   if (url.pathname === '/studio/api/startup' && request.method === 'GET') {
     // Answered by the Durable Object itself, so reading it never waits for the container.
@@ -341,8 +441,22 @@ async function previewURL(url: URL, environment: Environment, identity: Principa
   return Response.json({ url: preview.href, origin: environment.PREVIEW_ORIGIN }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
-function studioAsset(request: Request, environment: Environment) {
+async function studioAsset(request: Request, environment: Environment) {
   const asset = new URL(request.url);
+  const chunk = parseStudioChunkPath(asset.pathname);
+  if (chunk !== undefined) {
+    // The session check already ran, as for every other asset; only a name the build can have written gets this far.
+    asset.pathname = asset.pathname.slice('/studio'.length);
+    const found = await environment.ASSETS.fetch(new Request(asset, request));
+    if (found.status !== 200) {
+      // A missing chunk must not be cached, and must not be answered with the page a browser would run as script.
+      return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    }
+    const headers = new Headers(found.headers);
+    headers.set('Content-Type', studioChunkContentType(chunk));
+    headers.set('Cache-Control', STUDIO_CHUNK_CACHE_CONTROL);
+    return new Response(found.body, { status: 200, headers });
+  }
   if (!['/studio', '/studio/', '/studio/studio.js', '/studio/studio.css'].includes(asset.pathname) && !isStudioFont(asset.pathname.slice('/studio/'.length))) {
     return undefined;
   }

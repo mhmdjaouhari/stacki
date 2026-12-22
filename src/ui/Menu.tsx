@@ -2,7 +2,7 @@
 // of the AI panel are drawn. It is generic: it knows rows, not what they choose.
 //
 // A row is an item (title, optional muted description, optional "Recommended" style pill,
-// a number or key at the end, a blue check on the chosen one), a submenu (current value and
+// a number or key told in a tooltip after a rest (never printed in the row), a blue check on the chosen one), a submenu (current value and
 // a chevron that opens a menu to the side), a toggle (a switch at the end) or, between
 // them, a heading, a muted note or a divider. `menuModel.ts` holds the row types and the
 // keyboard model; this file draws them.
@@ -26,9 +26,11 @@ import Popup from './Popup';
 import { CheckIcon, ChevronRightIcon } from './Icons';
 import { centralIcon } from './central/CentralIcon';
 import { info as centralInfo } from './central/centralGeometry';
-import { assertMenuEntries, decideKey, initialIndex, isMenuRow, isNavigable, placeInfoTip, placeMenu } from './menuModel';
-import { tooltipHost, useDelayedPlacement } from './delayedTooltip';
-import type { InfoTipPlacement, MenuEntry, MenuPlacement, MenuPosition, MenuRow } from './menuModel';
+import { assertMenuEntries, decideKey, initialIndex, isMenuRow, isNavigable, placeInfoTip, placeMenu, revealScrollTop } from './menuModel';
+import { tooltipHost, useDelayedPlacement, type TooltipAnchor, type TooltipSide } from './delayedTooltip';
+import FittedTooltip from './FittedTooltip';
+import { useShortcutTip } from './shortcutTip';
+import type { Box, MenuEntry, MenuPlacement, MenuPosition, MenuRow, Size } from './menuModel';
 import './menu.css';
 
 export type { MenuEntry, MenuItem, MenuSubmenu, MenuToggle, MenuHeading, MenuNote, MenuDivider, MenuPlacement } from './menuModel';
@@ -114,7 +116,12 @@ function MenuLayer(props: LayerProps) {
   useMenuPlacement({ surface, anchor: props.anchor, placement: props.placement, open: props.open, setPosition });
   const widthPx = Math.max(props.widthPxMin, 0);
   if (estimate.current === undefined && props.anchor) {
-    estimate.current = placeMenu(boxOf(props.anchor), { width: widthPx, height: estimateHeightPx(props.entries) }, windowSize(), props.placement);
+    estimate.current = placeMenuInReadingDirection(
+      boxOf(props.anchor),
+      { width: widthPx, height: estimateHeightPx(props.entries) },
+      windowSize(),
+      props.placement,
+    );
   }
   const shown = position ?? estimate.current;
   const style: CSSProperties = {
@@ -169,9 +176,22 @@ function useMenuPlacement({ surface, anchor, placement, open, setPosition }: Pla
     if (rectangle.width > 0 && rectangle.height > 0) {
       // A menu that scrolls was capped to the window: its natural height is its content's.
       const height = Math.max(rectangle.height, surface.scrollHeight);
-      setPosition(placeMenu(boxOf(anchor), { width: rectangle.width, height }, windowSize(), placement));
+      setPosition(placeMenuInReadingDirection(boxOf(anchor), { width: rectangle.width, height }, windowSize(), placement));
     }
   }, [surface, anchor, placement, open, setPosition]);
+}
+
+// A placement names reading-order sides: `below-start` lines the menu up with where its trigger's text starts, and a
+// submenu opens on the side reading continues to. In a right-to-left interface that is the right edge and the left
+// side, so the window is mirrored, the menu placed in the mirror, and the result mirrored back. Left to right is unchanged.
+function placeMenuInReadingDirection(anchor: Box, size: Size, viewport: Size, placement: MenuPlacement): MenuPosition {
+  if (document.documentElement.dir !== 'rtl') {
+    return placeMenu(anchor, size, viewport, placement);
+  }
+  const mirrored = placeMenu({ ...anchor, left: viewport.width - anchor.left - anchor.width }, size, viewport, placement);
+  const left = viewport.width - mirrored.left - size.width;
+  assert(Number.isFinite(left), 'placeMenuInReadingDirection: a mirrored menu has a finite left edge');
+  return { ...mirrored, left };
 }
 
 function boxOf(element: HTMLElement) {
@@ -229,9 +249,15 @@ function MenuRows({ entries, autoFocus, closeAll, onCloseSelf }: RowsProps) {
   const [submenu, setSubmenu] = useState<OpenSubmenu | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasIcons = entries.some((entry) => isMenuRow(entry) && entry.icon !== undefined);
+  // Focus never lets the browser scroll (it would scroll the page behind a fixed menu too); the menu's own box is
+  // scrolled instead, just far enough to show the row, so a long menu follows the keyboard and hover never jumps it.
   const focusRow = useCallback((index: number | undefined) => {
     if (index !== undefined) {
-      rowRefs.current[index]?.focus({ preventScroll: true });
+      const row = rowRefs.current[index];
+      row?.focus({ preventScroll: true });
+      if (row !== undefined) {
+        revealRow(row, 'nearest');
+      }
     }
   }, []);
   const clearTimer = useCallback(() => {
@@ -241,8 +267,15 @@ function MenuRows({ entries, autoFocus, closeAll, onCloseSelf }: RowsProps) {
     }
   }, []);
   useLayoutEffect(() => {
+    const initial = initialIndex(entries);
+    // A long menu (a catalog of models) opens on its checked row, in the middle of the box so its neighbours show,
+    // whether it took focus or was opened by hover.
+    const row = initial === undefined ? undefined : rowRefs.current[initial];
+    if (row !== undefined) {
+      revealRow(row, 'center');
+    }
     if (autoFocus) {
-      focusRow(initialIndex(entries));
+      focusRow(initial);
     }
     return clearTimer;
     // Focus is taken once, when the layer opens; later entry changes must not steal it back.
@@ -375,6 +408,38 @@ function MenuRows({ entries, autoFocus, closeAll, onCloseSelf }: RowsProps) {
   );
 }
 
+// Scrolls the menu box that holds `row` so the row shows. A box that does not scroll is left alone.
+function revealRow(row: HTMLElement, align: 'nearest' | 'center'): void {
+  const box = row.closest<HTMLElement>('.menu-surface');
+  if (box === null) {
+    return;
+  }
+  if (box.scrollHeight > box.clientHeight) {
+    box.scrollTop = revealScrollTop(
+      { scrollTop: box.scrollTop, height: box.clientHeight, contentHeight: box.scrollHeight },
+      { top: offsetWithin(row, box), height: row.offsetHeight },
+      align,
+    );
+  }
+}
+
+// The row's top in the box's content, from layout offsets: a menu scales in as it opens (popup.css), so a box read
+// through getBoundingClientRect then is a few percent short, and deep in a long list that is hundreds of pixels.
+function offsetWithin(row: HTMLElement, box: HTMLElement): number {
+  let top = 0;
+  let element: Element | undefined = row;
+  // Bounded by the row's ancestors: each step moves to an element strictly above the last.
+  while (element instanceof HTMLElement && element !== box) {
+    top += element.offsetTop;
+    element = element.offsetParent ?? undefined;
+  }
+  if (element === box) {
+    return top;
+  }
+  // The box is not on the row's offset chain (it is not positioned): measure, unscaled by the opening motion.
+  return row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+}
+
 function StaticEntry({ entry }: { readonly entry: Exclude<MenuEntry, MenuRow> }): ReactNode {
   switch (entry.kind) {
     case 'heading':
@@ -418,6 +483,12 @@ function RowButton({ entry, hasIcons, expanded, buttonRef, onChoose, onHover }: 
   assert(entry.label.length > 0, 'Menu: every row has a label');
   const infoText = entry.kind === 'submenu' ? undefined : entry.info;
   const tip = useDelayedPlacement(placeTipFor);
+  // The row's own explanation, told after a rest on the row itself (not on a mark), beside the menu like the info tip.
+  const rowTipText = entry.kind === 'item' ? entry.tooltip : undefined;
+  const rowTip = useDelayedPlacement(placeTipFor);
+  // A row's key (its shortcut, or the digit that chooses it) is told in a tip after a rest, never printed in the row.
+  const key = entry.kind === 'item' ? (entry.shortcut ?? (entry.numberKey === undefined ? undefined : String(entry.numberKey))) : undefined;
+  const keyTip = useShortcutTip(entry.label, key);
   // The row's own element, to draw its info tip inside the open modal (tooltipHost).
   const rowElement = useRef<HTMLButtonElement | undefined>(undefined);
   return (
@@ -433,8 +504,19 @@ function RowButton({ entry, hasIcons, expanded, buttonRef, onChoose, onHover }: 
         event.stopPropagation();
         onChoose();
       }}
-      onMouseEnter={onHover}
+      aria-keyshortcuts={keyTip.props['aria-keyshortcuts']}
+      onMouseEnter={(event) => {
+        onHover();
+        keyTip.props.onMouseEnter(event);
+        if (rowTipText !== undefined) {
+          rowTip.show(event.currentTarget);
+        }
+      }}
       onFocus={(event) => {
+        keyTip.props.onFocus(event);
+        if (rowTipText !== undefined) {
+          rowTip.show(event.currentTarget);
+        }
         // Keyboard focus explains the row at once; a pointer's hover-focus waits for the mark (below).
         if (infoText !== undefined && isKeyboardFocus(event.currentTarget)) {
           const mark = event.currentTarget.querySelector<HTMLElement>('.menu-info');
@@ -443,8 +525,16 @@ function RowButton({ entry, hasIcons, expanded, buttonRef, onChoose, onHover }: 
           }
         }
       }}
-      onBlur={tip.hide}
-      onMouseLeave={tip.hide}
+      onBlur={() => {
+        tip.hide();
+        rowTip.hide();
+        keyTip.props.onBlur();
+      }}
+      onMouseLeave={() => {
+        tip.hide();
+        rowTip.hide();
+        keyTip.props.onMouseLeave();
+      }}
       {...rowSemantics(entry, { expanded })}
     >
       {hasIcons && <span className="menu-icon">{entry.icon}</span>}
@@ -456,17 +546,29 @@ function RowButton({ entry, hasIcons, expanded, buttonRef, onChoose, onHover }: 
         {entry.description !== undefined && <span className="menu-description">{entry.description}</span>}
       </span>
       <RowEnd entry={entry} onMarkEnter={infoText === undefined ? undefined : tip.show} onMarkLeave={tip.hide} />
-      {infoText !== undefined && tip.value !== undefined && createPortal(<InfoTip text={infoText} placement={tip.value} />, tooltipHost(rowElement.current))}
+      {infoText !== undefined && tip.value !== undefined && createPortal(<InfoTip text={infoText} target={tip.value} />, tooltipHost(rowElement.current))}
+      {rowTipText !== undefined &&
+        rowTip.value !== undefined &&
+        createPortal(<InfoTip text={rowTipText} target={rowTip.value} />, tooltipHost(rowElement.current))}
+      {keyTip.tip}
     </button>
   );
 }
 
 // Why not the native `title`: the operating system draws it, late, in its own place, and not at all over
 // some popups. The tip is the app's own, drawn on the body so the menu's scroll and clip never cut it.
-function placeTipFor(mark: HTMLElement): InfoTipPlacement {
-  const menu = mark.closest('.menu-surface') ?? mark;
+// The tip is anchored to the menu's edge, level with the mark, so it sits beside the menu and never over a row. The side
+// (`placeInfoTip`) is only the one tried first: FittedTooltip flips it, and shifts it up or down, to stay inside the window.
+interface InfoTipTarget {
+  readonly side: TooltipSide;
+  readonly anchor: TooltipAnchor;
+}
+
+function placeTipFor(mark: HTMLElement): InfoTipTarget {
+  const menu = (mark.closest('.menu-surface') ?? mark).getBoundingClientRect();
   const box = mark.getBoundingClientRect();
-  return placeInfoTip(menu.getBoundingClientRect(), box, window.innerWidth);
+  const { side } = placeInfoTip(menu, box, window.innerWidth);
+  return { side, anchor: { left: side === 'right' ? menu.right : menu.left, width: 0, top: box.top, bottom: box.bottom } };
 }
 
 function isKeyboardFocus(element: HTMLElement): boolean {
@@ -477,23 +579,23 @@ function isKeyboardFocus(element: HTMLElement): boolean {
   }
 }
 
-function InfoTip({ text, placement }: { readonly text: string; readonly placement: InfoTipPlacement }) {
+function InfoTip({ text, target }: { readonly text: string; readonly target: InfoTipTarget }) {
   return (
-    <div
-      className={`rail-tooltip menu-info-tip${placement.side === 'left' ? ' is-left' : ''}`}
-      role="tooltip"
-      data-side={placement.side}
-      style={{ left: placement.left, top: placement.top }}
-    >
+    <FittedTooltip className="menu-info-tip" role="tooltip" anchor={target.anchor} preferred={target.side}>
       {text}
-    </div>
+    </FittedTooltip>
   );
 }
 
 function rowSemantics(entry: MenuRow, options: { readonly expanded: boolean }) {
   switch (entry.kind) {
     case 'item':
-      return entry.checked === undefined ? { role: 'menuitem' as const } : { role: 'menuitemradio' as const, 'aria-checked': entry.checked };
+      if (entry.checked === undefined) {
+        return { role: 'menuitem' as const };
+      }
+      return entry.checkRole === 'checkbox'
+        ? { role: 'menuitemcheckbox' as const, 'aria-checked': entry.checked }
+        : { role: 'menuitemradio' as const, 'aria-checked': entry.checked };
     case 'toggle':
       return { role: 'menuitemcheckbox' as const, 'aria-checked': entry.on };
     case 'submenu':
@@ -516,11 +618,9 @@ function RowEnd({
 }) {
   switch (entry.kind) {
     case 'item': {
-      const key = entry.shortcut ?? (entry.numberKey === undefined ? undefined : String(entry.numberKey));
       return (
         <span className="menu-end">
           <InfoMark text={entry.info} onEnter={onMarkEnter} onLeave={onMarkLeave} />
-          {key !== undefined && <span className="menu-key">{key}</span>}
           {entry.checked === true && (
             <span className="menu-check">
               <CheckIcon size={14} />

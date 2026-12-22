@@ -23,7 +23,7 @@ import { isAttributeHost, TAG_NAME_RE } from '../../shared/engine/intent';
 import type { Operation, RejectionReason, SourceEdit } from '../../shared/engine/intent';
 import { renameSites } from '../../shared/engine/loopScope';
 import { closeTagStart, indentedFragment, lineIndent, nodeAtPath, openTagEnd, tagNameEnd, textOf } from '../../shared/engine/planSupport';
-import { insertedIndent, labelledSpan, wrapperTakesLines } from '../../shared/engine/planTree';
+import { insertedIndent, labelOf, labelledSpan, scriptComment, wrapperTakesLines } from '../../shared/engine/planTree';
 import { wrappedTextHunk } from '../../shared/engine/planText';
 import { diffCodePatch } from '../../shared/engine/codePatch';
 import { encodeText } from '../../shared/page/htmlText';
@@ -34,6 +34,7 @@ import type { Snapshot } from '../../shared/page/snapshot';
 import { byteStringsEqual, decodeUtf8, encodeUtf8, spansAscending, toByteSpan, toByteString } from '../../shared/core/span';
 import { parsePage, serializeNodes, serializePage } from '../parse/astroParser';
 import { indentUnitBelow, indentUnitOf } from '../../shared/core/indent';
+import { scriptCommentText } from '../parse/astroCommentSerialize';
 import { frontmatterSlot, pageFormat, placedHunks, resolveRef, shiftedHunks, type Authored } from './editAnchors';
 import { markdownEditDraft, markdownPageNodes } from './markdownEdits';
 import { entityTextHunks } from './textEntities';
@@ -196,7 +197,7 @@ function insertDraft(authored: Authored, anchor: AnchorRef, edit: Extract<Edit, 
       assert(copied !== undefined, 'A checked copy source names a projected node');
       const span = labelledSpan(authored.snapshot.bytes, authored.projection, copied);
       const bytes = authored.snapshot.bytes.subarray(span.start, span.end);
-      const text = Buffer.from(bytes).toString('utf8');
+      const text = copiedAsMarkup(authored, copied, Buffer.from(bytes).toString('utf8'));
       return ok({
         anchor,
         operation: { tag: 'insert-node', placement: edit.placement, source: text },
@@ -212,6 +213,19 @@ function insertDraft(authored: Authored, anchor: AnchorRef, edit: Extract<Edit, 
   const text = indentedFragment(printed, indent, eol);
   const operation: Operation = { tag: 'insert-node', placement: edit.placement, source: text };
   return ok({ anchor, operation });
+}
+
+// A copy lands among markup, where a branch's bare comment would be text on the page: the label is copied as
+// `{/* */}`. A copy made inside the branch itself is refused by the planner.
+function copiedAsMarkup(authored: Authored, copied: NonNullable<ReturnType<typeof nodeAtPath>>, text: string): string {
+  const label = labelOf(authored.snapshot.bytes, authored.projection, copied);
+  if (label === undefined || !scriptComment(authored.snapshot.bytes, label)) {
+    return text;
+  }
+  const written = textOf(authored.snapshot.bytes, label.span);
+  assert(text.startsWith(written), 'A copy starts with its label');
+  const block = written.startsWith('//') ? `/*${written.slice(2)} */` : written;
+  return `{${block}}${text.slice(written.length)}`;
 }
 
 function renameDraft(authored: Authored, anchor: AnchorRef, edit: Extract<Edit, { tag: 'rename-binding' }>): Result<IntentDraft, RejectionReason> {
@@ -276,18 +290,78 @@ function replaceDraft(authored: Authored, anchor: AnchorRef, next: PageNode): Re
   const bytes = authored.snapshot.bytes;
   const eol = authored.text.includes('\r\n') ? '\r\n' : '\n';
   const indent = lineIndent(bytes, projected.span.start);
+  // A branch's JavaScript comment is restated as it stands there; serializeNodes writes it as markup.
   const print = (node: PageNode): string =>
-    serializeNodes([node])
+    (node.kind === 'comment' && node.script !== undefined ? scriptCommentText(node) : serializeNodes([node]))
       .replace(/\r?\n$/, '')
       .split(/\r?\n/)
       .join(`${eol}${indent}`);
   const own = textOf(bytes, projected.span);
   const hunks = placedHunks(print(previous), print(next), own);
   if (!hunks.ok) {
+    const content = contentDraft(authored, anchor, { projected, previous, next, print });
+    if (content !== undefined) {
+      return content;
+    }
+    // What an "editor error" report needs: the node's own bytes and the two printings the change was placed between.
+    console.warn('A node restatement could not be placed on its bytes:', {
+      reason: hunks.error,
+      path: anchor.path,
+      own: own.slice(0, 400),
+      printed: print(previous).slice(0, 400),
+      next: print(next).slice(0, 400),
+    });
     return hunks;
   }
   const moved = shiftedHunks(hunks.value, projected.span.start);
   return ok({ anchor, operation: { tag: 'rewrite-node', hunks: moved } });
+}
+
+/**
+ * A tag whose content alone changed (the same name and attributes), when the change found between two printings of
+ * it cannot be placed on the file's bytes: content people or earlier saves laid out other than the printer would
+ * (indented more or less, with tabs, the closing tag on the last line). The bytes between its tags are replaced by
+ * the new content as printed, and nothing else: its tags, its indentation and every line around it stay as written.
+ * Undefined when anything but the content changed, or the tag has no content to replace.
+ */
+function contentDraft(
+  authored: Authored,
+  anchor: AnchorRef,
+  nodes: {
+    readonly projected: NonNullable<ReturnType<typeof nodeAtPath>>;
+    readonly previous: PageNode;
+    readonly next: PageNode;
+    readonly print: (node: PageNode) => string;
+  },
+): Result<IntentDraft, RejectionReason> | undefined {
+  const { projected, previous, next, print } = nodes;
+  if ((previous.kind !== 'element' && previous.kind !== 'component') || next.kind !== previous.kind || next.name !== previous.name) {
+    return undefined;
+  }
+  if (JSON.stringify(next.props ?? {}) !== JSON.stringify(previous.props ?? {}) || previous.children === undefined || next.children === undefined) {
+    return undefined;
+  }
+  const bytes = authored.snapshot.bytes;
+  const open = openTagEnd(bytes, projected);
+  const close = open.selfClosing ? undefined : closeTagStart(bytes, projected, open.end);
+  if (close === undefined || close < open.end) {
+    return undefined;
+  }
+  // The content as the printer writes it, read between bare tags so no attribute can be mistaken for the end of one.
+  const bare = print({ ...next, props: {}, attrOrder: [] } as PageNode); // eslint-disable-line stacki/restricted-syntax -- the same node without its attributes: every field was validated when `next` was parsed.
+  const opening = `<${next.name}>`;
+  const closing = bare.lastIndexOf(`</${next.name}>`);
+  if (!bare.startsWith(opening) || closing < opening.length) {
+    return undefined;
+  }
+  // The whitespace the file put inside the tags stays as written (its first line's indent, the closing tag's line):
+  // only the words and markup between them are the printer's.
+  const written = textOf(bytes, toByteSpan(open.end, close));
+  const leading = /^\s*/.exec(written)?.[0] ?? '';
+  const trailing = written.trim() === '' ? '' : (/\s*$/.exec(written)?.[0] ?? '');
+  const inner = `${leading}${bare.slice(opening.length, closing).trim()}${trailing}`;
+  assert(open.end <= close, 'The content lies between the tags');
+  return ok({ anchor, operation: { tag: 'rewrite-node', hunks: [{ span: toByteSpan(open.end, close), text: inner }] } });
 }
 
 /**

@@ -9,6 +9,8 @@
 // default is the setting's current value, so the component looks the same
 // until a page passes another.
 
+import { PLATFORM_LIMITS } from '../../../shared/core/limits';
+import { ErrorToast } from '../../ui/ErrorToast';
 import { useCallback, useState } from 'react';
 import type { ReactNode, RefCallback } from 'react';
 import { CheckIcon, CloseIcon, FieldNumberIcon, FilterIcon, PlusIcon, SortIcon } from '../../ui/Icons';
@@ -36,7 +38,8 @@ export interface BindingContext {
   readonly onEditProperty?: ((key: string, edit: { readonly name: string; readonly description: string }) => Promise<string | undefined>) | undefined;
 }
 
-const NAME_SUFFIX_MAX = 100;
+// A fixed, valid base fails only while its name is taken, so the search ends at the first free suffix.
+const NAME_SUFFIX_MAX = PLATFORM_LIMITS.arrayLengthMax;
 
 /** The icon a setting's purple bar and its menu show. */
 export function settingIcon(setting: LoopSetting): ReactNode {
@@ -85,7 +88,7 @@ export function SettingDot(props: { readonly setting: LoopSetting; readonly bind
         ref={attach}
         type="button"
         className={`loop-bind-dot${open ? ' on' : ''}`}
-        title={translate('props.loop.binding.link', { title })}
+        data-tooltip={translate('props.loop.binding.link', { title })}
         aria-label={translate('props.loop.binding.link', { title })}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -138,7 +141,7 @@ export function NewProperty(props: {
     <div className="loop-bind-dialog loop-property-settings">
       <div className="loop-property-head">
         <span className="loop-bind-title">{translate('props.loop.binding.settings')}</span>
-        <button type="button" className="loop-settings-remove" aria-label={translate('ui.close')} title={translate('ui.close')} onClick={props.onDone}>
+        <button type="button" className="loop-settings-remove" aria-label={translate('ui.close')} data-tooltip={translate('ui.close')} onClick={props.onDone}>
           <CloseIcon size={12} />
         </button>
       </div>
@@ -157,7 +160,7 @@ export function NewProperty(props: {
           }}
         />
       </label>
-      {problem !== undefined && key !== '' && <div className="loop-bind-problem">{problem}</div>}
+      <ErrorToast message={key === '' ? undefined : problem} />
       <label className="loop-bind-name top">
         <span className="loop-settings-editor-label">{translate('props.loop.binding.tooltip')}</span>
         <AutoTextarea value={tooltip} placeholder={translate('props.loop.binding.tooltipPlaceholder')} onChange={(event) => setTooltip(event.target.value)} />

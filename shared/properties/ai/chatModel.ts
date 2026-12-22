@@ -13,7 +13,19 @@ import type { Brand } from '../../core/brand';
 import { toArray, toRecord } from '../../core/record';
 import { parseAgentId, type AgentId } from './agentIds';
 import { AI_LIMITS } from './aiLimits';
-import { BUILTIN_CHIP_IDS, SKILL_SOURCES, isProjectRelativePath, isSkillDisplayPath, type BuiltinChipId, type SkillSource } from './mentions';
+import { parseElicitationForm, toElicitationId, type ElicitationForm, type ElicitationId } from './elicitation';
+import { PIN_LIMITS, PIN_SEND_MODES, parseSentPins, type PinSendMode, type SentPin } from './commentPinBrief';
+import {
+  BUILTIN_CHIP_IDS,
+  SKILL_SOURCES,
+  isHostChip,
+  isProjectRelativePath,
+  isSkillDisplayPath,
+  parseMentionChip,
+  type BuiltinChipId,
+  type CodeOrReferenceChip,
+  type SkillSource,
+} from './mentions';
 
 export type ChatId = Brand<string, 'ChatId'>;
 export type TurnId = Brand<string, 'TurnId'>;
@@ -104,7 +116,11 @@ export type SentPart =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'file'; readonly path: string; readonly truncated: boolean; readonly excerpt: string | undefined }
   | { readonly kind: 'skill'; readonly name: string; readonly source: SkillSource; readonly path: string }
-  | { readonly kind: 'builtin'; readonly id: BuiltinChipId; readonly textHash: string };
+  | { readonly kind: 'builtin'; readonly id: BuiltinChipId; readonly textHash: string }
+  /** A reference chip (component, element, member, CSS, asset, page) or a code selection, as it stood in the message. */
+  | { readonly kind: 'chip'; readonly chip: CodeOrReferenceChip }
+  /** Comment pins sent with "Send all" (commentPinBrief.ts): each pin's number, words and names, never the agent's instructions. */
+  | { readonly kind: 'pins'; readonly mode: PinSendMode; readonly pins: readonly SentPin[] };
 
 export type CompactionStatus = 'in_progress' | 'completed' | 'failed' | 'cancelled';
 
@@ -124,7 +140,26 @@ export interface ChatDiff {
 export interface ChatAttachmentName {
   readonly kind: 'image' | 'file';
   readonly name: string;
+  /** A small JPEG data URL of a sent image (`THUMBNAIL_PREFIX`); absent for files and in chats stored before thumbnails. */
+  readonly thumbnail?: string | undefined;
+  /** The full copy of a sent image, kept beside the chat; absent in older chats, and the file may since have been removed. */
+  readonly original?: ChatImageId | undefined;
 }
+
+/** The file name of a kept image: 32 hex of its digest and its type's extension. Never a path. */
+export type ChatImageId = Brand<string, 'ChatImageId'>;
+const CHAT_IMAGE_ID = /^[0-9a-f]{32}\.(png|jpg|webp|gif)$/;
+
+export function toChatImageId(value: string): ChatImageId {
+  if (!CHAT_IMAGE_ID.test(value)) {
+    throw new Error('ChatImageId: expected <32 hex>.<png|jpg|webp|gif>');
+  }
+  assert(!value.includes('/'), 'ChatImageId: a file name, not a path');
+  return value as ChatImageId;
+}
+
+/** The only form a stored thumbnail takes: a JPEG, so the transcript never draws an unvetted media type. */
+export const THUMBNAIL_PREFIX = 'data:image/jpeg;base64,';
 
 export interface ChatOption {
   readonly id: string;
@@ -166,6 +201,10 @@ export type ChatEvent =
       /** When the first chunk arrived and the last one did; absent in chats stored before timings, which show no duration. */
       readonly at?: number | undefined;
       readonly until?: number | undefined;
+      /** The subagent call that said it (Claude's `parentToolUseId`); absent for the agent's own words and in chats stored before subagents were told apart. */
+      readonly parent?: string | undefined;
+      /** The id of the message it belongs to (ACP `messageId`); absent when the adapter gave none, and in older chats. */
+      readonly message?: string;
     }
   | {
       readonly kind: 'tool';
@@ -188,6 +227,14 @@ export type ChatEvent =
       readonly command?: string | undefined;
       /** The call was started in the background (Claude's `run_in_background`). */
       readonly background?: boolean | undefined;
+      /** The role of the subagent an Agent or Task call starts (Claude's `subagent_type`: `Explore`), when it said. */
+      readonly agentType?: string | undefined;
+      /** The model an Agent or Task call asked for (Claude's `model`: `sonnet`), when it named one; absent means the session's model. */
+      readonly agentModel?: string | undefined;
+      /** The follow-up a SendMessage call sent (Claude's `message`), when it carried one. */
+      readonly sentMessage?: string | undefined;
+      /** Whom a SendMessage call sent it to (Claude's `to`); matched to a subagent, never shown. */
+      readonly sentTo?: string | undefined;
     }
   | {
       readonly kind: 'compaction';
@@ -224,6 +271,8 @@ export type ChatEvent =
       readonly outcome: 'selected' | 'cancelled';
       readonly optionId: string | undefined;
     }
+  | { readonly kind: 'elicitation'; readonly turn: TurnId; readonly request: ElicitationId; readonly form: ElicitationForm }
+  | { readonly kind: 'elicitation-closed'; readonly request: ElicitationId; readonly outcome: 'submitted' | 'cancelled' }
   | { readonly kind: 'usage'; readonly used: number; readonly size: number }
   | { readonly kind: 'turn-start'; readonly turn: TurnId; readonly at: number }
   | { readonly kind: 'turn-end'; readonly turn: TurnId; readonly stop: TurnStop; readonly message: string | undefined; readonly at: number }
@@ -383,6 +432,15 @@ export function parseSentPart(input: unknown): SentPart {
       }
       return { kind: 'builtin', id: oneOf(value['id'], BUILTIN_CHIP_IDS, 'part.id'), textHash };
     }
+    case 'chip': {
+      const chip = parseMentionChip(value['chip']);
+      if (isHostChip(chip)) {
+        throw new Error('part.chip: expected a reference or code chip');
+      }
+      return { kind: 'chip', chip };
+    }
+    case 'pins':
+      return { kind: 'pins', mode: oneOf(value['mode'], PIN_SEND_MODES, 'part.mode'), pins: parseSentPins(value['pins']) };
     default:
       throw new Error('part.kind: unknown kind');
   }
@@ -408,9 +466,17 @@ function parseChatEventOfKind(kind: unknown, value: Record<string, unknown>): Ch
         kind,
         turn: turnOf(value),
         text: text(value['text'], AI_LIMITS.promptCharsMax, 'user.text'),
-        attachments: list(value['attachments'], AI_LIMITS.attachmentsMax, 'user.attachments').map((entry) => {
+        // A send of pins keeps one picture for each pin, so a stored message holds up to a full board of them.
+        attachments: list(value['attachments'], Math.max(AI_LIMITS.attachmentsMax, PIN_LIMITS.pinsMax), 'user.attachments').map((entry) => {
           const attachment = object(entry, 'attachment');
-          return { kind: oneOf(attachment['kind'], ['image', 'file'] as const, 'attachment.kind'), name: label(attachment['name']) };
+          const kind = oneOf(attachment['kind'], ['image', 'file'] as const, 'attachment.kind');
+          const name = label(attachment['name']);
+          return {
+            kind,
+            name,
+            ...(attachment['thumbnail'] === undefined ? {} : { thumbnail: thumbnailOf(kind, attachment['thumbnail']) }),
+            ...(attachment['original'] === undefined ? {} : { original: originalOf(kind, attachment['original']) }),
+          };
         }),
         at: count(value['at'], 'user.at'),
         parts: value['parts'] === undefined ? undefined : list(value['parts'], AI_LIMITS.promptPartsMax, 'user.parts').map(parseSentPart),
@@ -424,6 +490,8 @@ function parseChatEventOfKind(kind: unknown, value: Record<string, unknown>): Ch
         text: text(value['text'], AI_LIMITS.textCharsMax, 'text.text'),
         at: optionalCount(value['at'], 'text.at'),
         until: optionalCount(value['until'], 'text.until'),
+        parent: value['parent'] === undefined ? undefined : identifier(value['parent']),
+        ...(value['message'] === undefined ? {} : { message: identifier(value['message']) }),
       };
     case 'compaction':
       return {
@@ -477,6 +545,19 @@ function parseChatEventOfKind(kind: unknown, value: Record<string, unknown>): Ch
         request: toPermissionRequestId(identifier(value['request'])),
         outcome: oneOf(value['outcome'], ['selected', 'cancelled'] as const, 'permission-answered.outcome'),
         optionId: value['optionId'] === undefined ? undefined : identifier(value['optionId']),
+      };
+    case 'elicitation':
+      return {
+        kind,
+        turn: turnOf(value),
+        request: toElicitationId(identifier(value['request'])),
+        form: parseElicitationForm(value['form']),
+      };
+    case 'elicitation-closed':
+      return {
+        kind,
+        request: toElicitationId(identifier(value['request'])),
+        outcome: oneOf(value['outcome'], ['submitted', 'cancelled'] as const, 'elicitation.outcome'),
       };
     case 'usage': {
       const usage = parseChatContext(value);
@@ -554,6 +635,10 @@ function parseToolEvent(value: Record<string, unknown>): ChatEvent {
     toolName: value['toolName'] === undefined ? undefined : identifier(value['toolName']),
     command: value['command'] === undefined ? undefined : text(value['command'], AI_LIMITS.labelCharsMax, 'tool.command'),
     background: value['background'] === undefined ? undefined : flag(value['background'], 'tool.background'),
+    agentType: value['agentType'] === undefined ? undefined : identifier(value['agentType']),
+    agentModel: value['agentModel'] === undefined ? undefined : identifier(value['agentModel']),
+    sentMessage: value['sentMessage'] === undefined ? undefined : text(value['sentMessage'], AI_LIMITS.labelCharsMax, 'tool.sentMessage'),
+    sentTo: value['sentTo'] === undefined ? undefined : identifier(value['sentTo']),
   };
 }
 
@@ -624,6 +709,28 @@ function optionalRef<Name extends string>(name: Name, input: unknown): { readonl
 
 function label(input: unknown): string {
   return text(input, AI_LIMITS.labelCharsMax, 'label');
+}
+
+/** An attachment's stored preview: a bounded JPEG data URL, and only on an image. Throws on anything else. */
+function originalOf(kind: 'image' | 'file', input: unknown): ChatImageId {
+  if (kind !== 'image') {
+    throw new Error('attachment.original: only an image has one');
+  }
+  return toChatImageId(text(input, AI_LIMITS.idCharsMax, 'attachment.original'));
+}
+
+function thumbnailOf(kind: 'image' | 'file', input: unknown): string {
+  const value = text(input, AI_LIMITS.thumbnailCharsMax, 'attachment.thumbnail');
+  if (kind !== 'image') {
+    throw new Error('attachment.thumbnail: only an image has one');
+  }
+  if (!value.startsWith(THUMBNAIL_PREFIX)) {
+    throw new Error('attachment.thumbnail: expected a JPEG data URL');
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value.slice(THUMBNAIL_PREFIX.length))) {
+    throw new Error('attachment.thumbnail: expected base64');
+  }
+  return value;
 }
 
 function optionalLabel(input: unknown): string | undefined {

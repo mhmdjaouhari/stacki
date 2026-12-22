@@ -1,4 +1,5 @@
 import { useTranslate } from '../../lib/i18n/useTranslate';
+import { pickerTree } from './pickerImports';
 import { ErrorToast } from '../../ui/ErrorToast';
 import { dataPickerPosition } from './dataPickerPosition';
 import Popup from '../../ui/Popup';
@@ -7,7 +8,8 @@ import Popup from '../../ui/Popup';
 // editors a value opens — its own code and its variable's source — each
 // closing on a press outside (propBindings.tsx).
 
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { PropValuePolicyContext } from './propValuePolicy';
 import { useCodeAccess } from '../../ui/CodeAccess';
 import type { RefObject } from 'react';
 import type { TemplateHole } from '../../editor/bindings';
@@ -16,7 +18,7 @@ import type { PickerNode } from './DataPicker';
 import { assert } from '../../../shared/core/assert';
 import { LIMITS } from '../../../shared/core/limits';
 import { definedFields } from '../../../shared/core/boundary';
-import { dataTree, findDeclaration, findImportOf, scopeChips, scopeCompletions } from '../../editor/dataSuggest';
+import { findDeclaration, findImportOf, scopeChips, scopeCompletions } from '../../editor/dataSuggest';
 import { resolvePick, type PickNeed } from '../../editor/bindings';
 import { checkStatement } from './jsCheck';
 import { sourceFileLabel, type SourceFileLabel } from './sourceFileLabel';
@@ -52,7 +54,7 @@ export function referencedName(expr: unknown) {
   return match?.[1] ?? '';
 }
 
-export function symbolTarget(name: string, dataContext: SourceContext | undefined) {
+export function symbolTarget(name: string, dataContext: SourceContext | undefined): 'local' | 'file' | undefined {
   if (!name || !dataContext) {
     return undefined;
   }
@@ -94,7 +96,8 @@ export function SourceEditButton({ name, dataContext, anchorRef, className = 'at
     <>
       <button
         className={`${className} ${position ? 'on' : ''}`}
-        title={target === 'file' ? translate('props.binding.openDefinition', { name }) : translate('props.binding.edit', { name })}
+        data-tooltip={target === 'file' ? translate('props.binding.openDefinition', { name }) : translate('props.binding.edit', { name })}
+        aria-label={target === 'file' ? translate('props.binding.openDefinition', { name }) : translate('props.binding.edit', { name })}
         onClick={() => (position ? setPosition(undefined) : open())}
       >
         <PencilIcon size={12} />
@@ -270,14 +273,17 @@ export function BindHandle({ active, onOpen }: BindHandleProps) {
   // at the caret (fieldFocus.ts). A click with no pointerdown before it — the
   // keyboard — finds the field as it is then.
   const focusRef = useRef<FieldFocus | undefined>(undefined);
-  if (!useCodeAccess()) {
+  const code = useCodeAccess();
+  // A preview has no page around it: nothing is in scope to connect to.
+  const preview = useContext(PropValuePolicyContext) === 'preview';
+  if (!code || preview) {
     return undefined;
   }
   return (
     <button
       type="button"
       className={`bind-handle${active ? ' on' : ''}`}
-      title={translate('props.binding.insertDataTitle')}
+      data-tooltip={translate('props.binding.insertDataTitle')}
       aria-label={translate('props.binding.insertData')}
       onPointerDown={(event) => {
         focusRef.current = fieldFocusOf(fieldOfHandle(event.currentTarget), event.currentTarget.ownerDocument.activeElement ?? undefined);
@@ -309,6 +315,7 @@ export function FieldDataPicker({
   onConditional,
   rows,
   classList,
+  accepts,
   onClose,
 }: FieldDataPickerProps) {
   // In a component, the field's own props come first and a new one can be
@@ -326,7 +333,7 @@ export function FieldDataPicker({
   // The class list row opens the same form, for a prop the element's classes are rewritten to read.
   const classOffer = host !== undefined && classList !== undefined ? { host, classList } : undefined;
   const [creatingClassList, setCreatingClassList] = useState(false);
-  const fullTree: readonly PickerNode[] = tree || dataTree(bindContext || {});
+  const fullTree: readonly PickerNode[] = tree || pickerTree(bindContext || {});
   // A running app that answers `cms.bind` is asked first; its path is picked as a row click would be.
   const override = useBindOverride({
     ask: () => ({ purpose: 'field', current: current ?? undefined, paths: pickerPaths(fullTree) }),
@@ -391,6 +398,7 @@ export function FieldDataPicker({
           }
           rows={rows ?? 'data'}
           propSettings={host?.propSettings}
+          accepts={accepts}
         />
       )}
     </Popup>
@@ -690,11 +698,7 @@ export function VarSourceEditorView({ state }: { readonly state: SourceEditorSta
         onCommit={commit}
       />
       {error ? <ErrorToast message={error} /> : undefined}
-      {refusal !== undefined && (
-        <div className="prop-field-note problem" role="alert">
-          {refusal}
-        </div>
-      )}
+      <ErrorToast message={refusal} />
     </div>
   );
 }
@@ -713,14 +717,16 @@ export function SourceEditorHeader(props: { readonly name: string; readonly file
       {file !== undefined && (
         <span
           className={`var-src-file ${file.kind}`}
-          title={file.kind === 'page' ? translate('props.binding.inPage', { name: file.name }) : translate('props.binding.inComponent', { name: file.name })}
+          data-tooltip={
+            file.kind === 'page' ? translate('props.binding.inPage', { name: file.name }) : translate('props.binding.inComponent', { name: file.name })
+          }
         >
           {file.kind === 'page' ? <FileIcon size={11} /> : <ElementComponentIcon size={11} />}
           <span className="var-src-file-name">{file.name}</span>
         </span>
       )}
       <span style={{ flex: 1 }} />
-      <button className="ghost" title={translate('ui.close')} onClick={onClose}>
+      <button className="ghost" data-tooltip={translate('ui.close')} aria-label={translate('ui.close')} onClick={onClose}>
         <CloseIcon size={12} />
       </button>
     </div>

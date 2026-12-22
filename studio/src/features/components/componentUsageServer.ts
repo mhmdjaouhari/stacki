@@ -3,47 +3,37 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { aliasMap } from '../../../vendor/stacki/electron/content/cmsRefs';
 import { instanceCounts, instancesIn } from '../../../vendor/stacki/electron/properties/componentUsage';
 import type { ComponentUsageFile } from '../../../vendor/stacki/src/features/palette/paletteModel';
-import { walk, readSource } from '../project/projectServer';
+import { walk, readListedSource, supportedPath } from '../project/projectServer';
 import { packageComponentFiles } from '../../../vendor/stacki/electron/lib/componentSources';
 import { componentFile } from '../../../vendor/stacki/shared/properties/componentDefaults';
+import { PLATFORM_LIMITS } from '../../../vendor/stacki/shared/core/limits';
 import { readProjectFolders } from '../../../vendor/stacki/electron/lib/projectFolders';
 import { configOf, folderHolding, foldersFor, type ProjectFolders } from '../../../vendor/stacki/shared/properties/projectFolders';
 
 export async function scanComponentUsage(root: string, selected?: string) {
   const folders = configOf(readProjectFolders(root));
   const paths = (await walk(root, 'src')).filter((file) => file.endsWith('.astro') || /^src\/pages\/.+\.mdx?$/.test(file));
-  const targets = [...packageComponentFiles(root), ...paths.filter((file) => file.endsWith('.astro') && !file.startsWith('src/pages/'))];
+  // Only a component Studio lists is counted; every file is searched, or a count would be short.
+  const own = paths.filter((file) => file.endsWith('.astro') && !file.startsWith('src/pages/') && supportedPath(file));
+  const targets = [...packageComponentFiles(root), ...own];
   if (selected && !targets.includes(selected)) {
     throw new Error('Select a component inside this project');
   }
-  if (targets.length > 1000) {
-    throw new Error('Component usage scan exceeds 1000 components');
-  }
   const aliases = aliasMap(root);
-  const sources: {
-    readonly file: string;
-    readonly text: string;
-    readonly counts: ReturnType<typeof instanceCounts>;
-  }[] = [];
-  let size = 0;
+  // Each file is read in turn and only its tag counts are kept, so a project of any size is scanned in the memory
+  // its names take.
+  const sources: { readonly file: string; readonly counts: ReturnType<typeof instanceCounts> }[] = [];
   for (const file of paths) {
-    const text = await readSource(root, file);
-    size += text.length;
-    if (size > 20_000_000) {
-      throw new Error('Component usage scan exceeds 20 MB of source');
-    }
-    sources.push({ file, text, counts: instanceCounts(text, path.resolve(root, file), aliases) });
-  }
-  if (size * (selected ? 1 : targets.length) > 100_000_000) {
-    throw new Error('Component usage scan exceeds the source processing limit');
+    const text = await readListedSource(root, file, PLATFORM_LIMITS.stringUnitsMax);
+    sources.push({ file, counts: instanceCounts(text, path.resolve(root, file), aliases) });
   }
   return (selected ? [selected] : targets).map((target) => {
     const files: ComponentUsageFile[] = [];
-    for (const { file, text, counts } of sources) {
+    for (const { file, counts } of sources) {
       if (file === target) {
         continue;
       }
-      const count = instancesIn(text, {
+      const count = instancesIn(undefined, {
         file: path.resolve(root, file),
         targetPath: path.resolve(root, target),
         name: path.basename(target, '.astro'),

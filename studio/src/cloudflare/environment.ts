@@ -10,6 +10,7 @@ export interface Environment extends AuthConfig {
   readonly GITHUB_DEPLOY_ACCOUNT?: string;
   readonly PUBLISH_CLOUDFLARE_API_TOKEN?: string;
   readonly PUBLISH_VERCEL_TOKEN?: string;
+  readonly PUBLISH_NETLIFY_TOKEN?: string;
   readonly PREVIEW: DurableObjectNamespace<PreviewContainer>;
   readonly DRAFTS: R2Bucket;
   readonly ASSETS: Fetcher;
@@ -20,4 +21,6 @@ export interface Environment extends AuthConfig {
   readonly GITHUB_PRIVATE_KEY: string;
   readonly GITHUB_REPOSITORY: string;
   readonly GITHUB_BRANCH: string;
+  /** The GitHub webhook's secret (`wrangler secret put`); without it Studio has no webhook route. */
+  readonly GITHUB_WEBHOOK_SECRET?: string;
 }

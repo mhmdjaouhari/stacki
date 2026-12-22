@@ -1,5 +1,7 @@
 // First: the preview's link listeners go on before any other module's (previewLinks.ts).
+import { isCanvasTextEditing } from '../../../vendor/stacki/electron/preload/frameTextEditing';
 import './previewLinks';
+import { parentOrigin } from './parentOrigin';
 import { receiveLiveVariables } from '../../../vendor/stacki/electron/preload/frameLiveVariables';
 import { receiveLiveRules } from '../../../vendor/stacki/electron/preload/frameLiveRules';
 import { receiveAppCursor } from '../../../vendor/stacki/electron/preload/frameAppCursor';
@@ -7,6 +9,7 @@ import { receivePointQuery, type FramePointHit } from '../../../vendor/stacki/el
 import { deepHoverAt, receiveOutlineMode } from '../../../vendor/stacki/electron/preload/frameOutlineMode';
 import { HIGHLIGHT_MESSAGE, parseCanvasHighlight } from '../../../vendor/stacki/shared/properties/deepOutline';
 import { receiveAppScroll, receiveAppWheel } from '../../../vendor/stacki/electron/preload/frameAppScroll';
+import { installPageScrollReport, receiveCanvasScrollbar } from '../../../vendor/stacki/electron/preload/frameScrollbar';
 import { rectsForPath } from '../../../vendor/stacki/electron/preload/frameMeasure';
 import { installCanvasText } from '../../../vendor/stacki/electron/preload/frameText';
 import { parseCanvasInteraction, parseCanvasSitePages, type CanvasInteraction } from '../../../vendor/stacki/shared/properties/canvasInteraction';
@@ -26,24 +29,30 @@ import { receiveLiveText, applyLiveText } from './liveTextClient';
 import { installCursorPresence } from '../collaboration/cursorClient';
 import { receiveRenderPush } from './renderPushClient';
 import { cancelReveal, revealPath } from '../../../vendor/stacki/electron/preload/frameReveal';
-import { inlineTextPathAt } from '../../../vendor/stacki/electron/preload/inlineText';
-import { forgetUnionBoxes, unionTargetAt } from '../../../vendor/stacki/electron/preload/frameUnionTarget';
+import { forgetUnionBoxes, setWordHolders, unionTargetAt } from '../../../vendor/stacki/electron/preload/frameUnionTarget';
 import { startGuide } from '../../../vendor/stacki/electron/preload/frameGuide';
+import { reportSectionFailures } from '../../../vendor/stacki/electron/preload/frameSectionFailures';
 import { taggedPlaces, inFocus, setTracking, resetFocusCache } from '../../../vendor/stacki/electron/preload/frameRegions';
 import { forwardPreviewKeys } from './previewKeys';
 import { forwardStyleModifiers } from './styleModifiers';
 import { answerPreviewQuery } from './previewQueries';
 import { createHotContext } from '/@vite/client';
 import { createOutlines, type OutlineTarget } from './previewOutlines';
-import { listenForCanvasMoves, revertCanvasMoves, showCanvasMove } from '../../../vendor/stacki/electron/preload/frameMove';
+import { canvasDragging, installCanvasDrag, receiveDragMessage } from '../../../vendor/stacki/electron/preload/frameDrag';
+import { installCanvasImage } from '../../../vendor/stacki/electron/preload/frameImage';
+import { listenForCanvasMoves, parsePendingBase, revertCanvasMoves, showCanvasMove } from '../../../vendor/stacki/electron/preload/frameMove';
 import { listenForCanvasInserts, revertCanvasInserts, showCanvasInsert } from '../../../vendor/stacki/electron/preload/framePendingInsert';
 import { clearPendingDeletes, hidePendingDelete, listenForPendingDeletes } from '../../../vendor/stacki/electron/preload/framePendingDelete';
 import { parseCanvasInsert } from '../../../vendor/stacki/shared/page/canvasInsert';
 import { parseCanvasMove, renumberedCanvasPath, type CanvasMove } from '../../../vendor/stacki/shared/page/canvasMove';
-const studioOrigin = document.querySelector<HTMLMetaElement>('meta[name=studio-parent-origin]')?.content || location.origin;
+const studioOrigin = parentOrigin(document, location.origin);
 const post = (message: unknown) => window.parent.postMessage(message, studioOrigin);
 const cursorPresence = installCursorPresence(post);
+// Dragging and the image popup, off until the editor says what this person's role takes (canvasGestures.ts).
+const gestures = { drag: false, images: false };
 const columnGuide = startGuide(post);
+// The canvas draws the page's scrollbar beside the frame from these reports (frameScrollbar.ts).
+installPageScrollReport(post);
 // Recreating a Vite hot context clears its earlier event listeners.
 const hot = createHotContext('/studio/preview.js');
 const variants = receiveRenderPush(hot);
@@ -76,6 +85,8 @@ let scope = '';
 // page also receives each click (frameInteraction.ts).
 let interactive = !location.hash.includes('avb-design');
 let canvasMode: CanvasInteraction = 'select';
+// Ahead of the text and click listeners, as on Desktop: a double click on a picture is the picture's.
+installCanvasImage(post, () => gestures.images && !interactive && window.parent !== window && canvasMode === 'select');
 installCanvasText(
   post,
   () => !interactive && window.parent !== window,
@@ -155,7 +166,8 @@ function pageId(element: Element): string | undefined {
 document.addEventListener(
   'pointermove',
   (event) => {
-    if (!(event.target instanceof Element) || event.target.closest('#studio-live-cursors')) {
+    // While something is dragged the drop's own outline names the place.
+    if (!(event.target instanceof Element) || event.target.closest('#studio-live-cursors') || canvasDragging()) {
       return;
     }
     const { id, occurrence } = locate(event.target, event.clientX, event.clientY) ?? { id: '', occurrence: 0 };
@@ -186,6 +198,10 @@ for (const type of ['click', 'dblclick', 'contextmenu']) {
       if (interactive || window.parent === window || !(event.target instanceof Element) || event.target.closest('#studio-live-cursors')) {
         return;
       }
+      // In the text being edited the pointer is the editor's (frameTextEditing.ts).
+      if (isCanvasTextEditing(event.target)) {
+        return;
+      }
       if (type === 'click' && canvasMode === 'interact' && event instanceof MouseEvent) {
         selectThenPass(event, event.target);
         return;
@@ -207,16 +223,9 @@ for (const type of ['click', 'dblclick', 'contextmenu']) {
       }
       // A click measures afresh: the boxes kept for hover may be stale.
       forgetUnionBoxes();
-      const id = pageId(event.target);
       if (type === 'contextmenu') {
-        // Words beside a tagged sibling have no element to hit, so the menu
-        // finds their run as Desktop's does (frameTargets.ts). Only the menu:
-        // a click still selects the element.
-        const text = id === undefined ? undefined : inlineTextPathAt(scope + id, event.clientX, event.clientY)?.slice(scope.length);
-        const located =
-          text === undefined
-            ? locate(event.target, event.clientX, event.clientY)
-            : { id: text, occurrence: occurrenceAt(id ?? '', event.clientX, event.clientY) };
+        // As a click: bare words beside a tagged sibling are their element's (frameTargets.ts).
+        const located = locate(event.target, event.clientX, event.clientY);
         if (located) {
           post({
             type: 'avb:context-node',
@@ -267,7 +276,18 @@ window.addEventListener('message', (event) => {
   if (receiveLiveRules(data)) {
     return;
   }
+  if (receiveCanvasScrollbar(data)) {
+    return;
+  }
   if (receiveAppCursor(data)) {
+    return;
+  }
+  if (data.type === 'studio:gestures' && 'drag' in data && 'images' in data) {
+    gestures.drag = data.drag === true;
+    gestures.images = data.images === true;
+    return;
+  }
+  if (receiveDragMessage(data)) {
     return;
   }
   if (receivePointQuery(data, nodeAtPoint, post)) {
@@ -292,7 +312,8 @@ window.addEventListener('message', (event) => {
   cursorPresence.receive(data);
   columnGuide.receive(data);
   if (data.type === 'studio:collaborators' && 'paths' in data && Array.isArray(data.paths)) {
-    collaborators = data.paths.filter((path: unknown): path is string => typeof path === 'string' && path.length <= 1000).slice(0, 30);
+    // A room holds thirty clients, so thirty collaborators are all there can be.
+    collaborators = data.paths.filter((path: unknown): path is string => typeof path === 'string').slice(0, 30);
   }
   if (data.type === 'studio:reveal') {
     revealSelection(data);
@@ -312,8 +333,10 @@ window.addEventListener('message', (event) => {
     selected = undefined;
     hovered = undefined;
   }
+  // Each shown change may name the source it was planned over, so a rendering from before it keeps it (pendingKeptFrom).
+  const base = 'base' in data ? parsePendingBase(data.base) : undefined;
   if (data.type === 'avb:optimistic-move' && 'move' in data) {
-    showMove(data.move);
+    showMove(data.move, base);
   }
   if (data.type === 'avb:move-revert') {
     revertCanvasMoves();
@@ -322,11 +345,11 @@ window.addEventListener('message', (event) => {
   if (data.type === 'avb:optimistic-insert' && 'insert' in data) {
     const insert = parseCanvasInsert(data.insert);
     if (insert !== undefined) {
-      showCanvasInsert(insert);
+      showCanvasInsert(insert, base);
     }
   }
   if (data.type === 'avb:hide-pending' && 'path' in data && typeof data.path === 'string') {
-    hidePendingDelete(data.path);
+    hidePendingDelete(data.path, base);
   }
   if (data.type === 'avb:insert-revert') {
     revertCanvasInserts();
@@ -372,13 +395,13 @@ window.addEventListener('message', (event) => {
 listenForCanvasMoves();
 listenForCanvasInserts();
 listenForPendingDeletes();
-function showMove(input: unknown): void {
+function showMove(input: unknown, base: string | undefined): void {
   const parsed = parseCanvasMove(input);
   if (parsed === undefined) {
     return;
   }
   const move: CanvasMove = { ...parsed, scope };
-  if (!showCanvasMove(move)) {
+  if (!showCanvasMove(move, base)) {
     return;
   }
   const renumbered = (outline: OutlineTarget | undefined): OutlineTarget | undefined =>
@@ -419,20 +442,18 @@ function revealSelection(data: object): void {
   if (!('id' in data) || typeof data.id !== 'string') {
     return;
   }
-  const occurrence =
-    'occurrence' in data && typeof data.occurrence === 'number' && Number.isSafeInteger(data.occurrence) ? Math.max(0, Math.min(9999, data.occurrence)) : 0;
+  const occurrence = 'occurrence' in data && typeof data.occurrence === 'number' && Number.isSafeInteger(data.occurrence) ? Math.max(0, data.occurrence) : 0;
   // The Desktop canvas reveals through the same code (frameReports.ts): only when
   // the box is out of sight, only vertically, in the element's own scroller, with
   // instant scrolls that a smooth-scroll library on the site does not undo.
-  revealPath(data.id.slice(0, 1000), occurrence);
+  revealPath(data.id, occurrence);
 }
 function focusScope(data: object) {
   setTracking({
     paths: [],
     scope,
-    focus: 'focus' in data && typeof data.focus === 'string' ? data.focus.slice(0, 1000) : '',
-    occurrence:
-      'occurrence' in data && typeof data.occurrence === 'number' && Number.isSafeInteger(data.occurrence) ? Math.max(0, Math.min(9999, data.occurrence)) : 0,
+    focus: 'focus' in data && typeof data.focus === 'string' ? data.focus : '',
+    occurrence: 'occurrence' in data && typeof data.occurrence === 'number' && Number.isSafeInteger(data.occurrence) ? Math.max(0, data.occurrence) : 0,
   });
   resetFocusCache();
 }
@@ -460,7 +481,30 @@ document.addEventListener('avb:morphed', observePageHeight);
 // Chrome pauses animation frames in hidden cross-origin iframes. Waiting for one
 // before revealing this frame would deadlock the cloud canvas behind its loader.
 // With the page it is, so a URL change that does not reload the frame keeps it ready (PreviewLoading.tsx).
+// Sections that failed to render are placeholders on the page; the editor says so (frameSectionFailures.ts).
+reportSectionFailures(post);
 post({ type: 'studio:preview-ready', path: location.pathname + location.search });
+
+// A press that may become a drag must not sweep a text selection across the page; the text being edited keeps its own.
+document.addEventListener(
+  'selectstart',
+  (event) => {
+    if (gestures.drag && !interactive && canvasMode === 'select' && window.parent !== window && !isCanvasTextEditing(event.target)) {
+      event.preventDefault();
+    }
+  },
+  true,
+);
+installCanvasDrag({
+  locate: (x, y) => {
+    if (!gestures.drag || interactive || window.parent === window) {
+      return undefined;
+    }
+    const hit = nodeAtPoint(x, y);
+    return hit === undefined ? undefined : { path: scope + hit.path, occurrence: hit.occurrence };
+  },
+  send: post,
+});
 
 // The node under the pointer, by Desktop's rule for the space between a loop's
 // items (frameTargets.ts, frameUnionTarget.ts). The browser can only name the
@@ -497,14 +541,21 @@ function occurrenceAt(id: string, x: number, y: number): number {
 
 function setLabels(values: readonly unknown[]) {
   labels = {};
-  for (const input of values.slice(0, 10_000)) {
+  const holders: string[] = [];
+  for (const input of values) {
     const value: unknown = input;
     if (value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' && 'label' in value && typeof value.label === 'string') {
-      labels[value.id] = {
+      const node = {
         label: value.label.slice(0, 100),
         component: 'component' in value && value.component === true,
         nodeKind: 'nodeKind' in value && typeof value.nodeKind === 'string' ? value.nodeKind : 'element',
       };
+      labels[value.id] = node;
+      // Desktop's rule (src/features/preview/wordHolders.ts): a Fragment's or a loop's own words select it.
+      if (node.nodeKind === 'map' || (node.label === 'Fragment' && (node.nodeKind === 'component' || node.nodeKind === 'element'))) {
+        holders.push(scope + value.id);
+      }
     }
   }
+  setWordHolders(holders);
 }

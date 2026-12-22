@@ -1,5 +1,6 @@
 import { useTranslate, useTranslateDescribed } from '../../lib/i18n/useTranslate';
 import { ErrorToast } from '../../ui/ErrorToast';
+import { NoticeToast } from '../../ui/NoticeToast';
 import { PropertyConditions, PropertyDeclarationInfo } from './PropertyDeclarationInfo';
 import { fallbackEdit, optionListEdit, useVariantHost, useVariantRun, variantRoleOf } from './PropertyVariants';
 import type { VariantHost } from './PropertyVariants';
@@ -13,6 +14,7 @@ import type { PropertyOptionChange } from './PropertyOptions';
 import { PropertyType, opensOnCode, type CodeMode } from './PropertyType';
 import { PropertyDefault, propertyDefaultText } from './PropertyDefault';
 import { PropertyDefaultNote, PropertyKindSettings } from './PropertySettings';
+import { PropertyEditingSettings } from './PropertyEditingSettings';
 import { literalOptions } from '../../../shared/properties/propertyOptions';
 export { literalOptions };
 import { useRef, useState, type ReactNode } from 'react';
@@ -115,15 +117,19 @@ export function PropertyEditor(props: PropertyEditorProps) {
             variants={draft.exists ? variants : undefined}
             defaults={draft.exists ? { computed: props.variantDefaults, properties: props.properties ?? [] } : undefined}
             actions={
-              <PropertyActions
-                name={draft.exists ? draft.savedName : ''}
-                // A shared prop is deleted from its type's file, in source.
-                removable={props.property.editing?.kind !== 'override' && props.property.shared === undefined}
-                onRemove={(name) => {
-                  draft.discard();
-                  void props.onSave({ kind: 'remove', name }, 'close');
-                }}
-              />
+              <>
+                {/* How the field is typed in: the last options, above the delete button as every form ends. */}
+                <PropertyEditingSettings field={draft.exists ? draft.savedName : undefined} />
+                <PropertyActions
+                  name={draft.exists ? draft.savedName : ''}
+                  // A shared prop is deleted from its type's file, in source.
+                  removable={props.property.editing?.kind !== 'override' && props.property.shared === undefined}
+                  onRemove={(name) => {
+                    draft.discard();
+                    void props.onSave({ kind: 'remove', name }, 'close');
+                  }}
+                />
+              </>
             }
           />
         </>
@@ -372,18 +378,8 @@ function PropertyEditorFields({ form, creating, frontmatter, access, projectPath
         run={variantRun.run}
         onProblem={report}
       />
-      {creating
-        ? error && <ErrorToast message={error} />
-        : error && (
-            <p className="property-error" role="alert">
-              {error}
-            </p>
-          )}
-      {notice && (
-        <p className="property-help" role="status">
-          {notice}
-        </p>
-      )}
+      <ErrorToast message={error || undefined} />
+      <NoticeToast message={notice || undefined} kind="info" />
       {actions}
     </fieldset>
   );
@@ -418,7 +414,7 @@ function PropertyActions({ name, removable, onRemove }: { readonly name: string;
       <button
         className="danger"
         aria-label={translate('componentProps.editor.deleteNamed', { name })}
-        title={translate('componentProps.editor.delete')}
+        data-tooltip={translate('componentProps.editor.delete')}
         onClick={() => onRemove(name)}
       >
         <TrashIcon size={14} />
@@ -435,6 +431,7 @@ function PropertyIdentity({ form, creating, inherited }: { readonly form: Proper
         {translate('componentProps.editor.name')}
         <input
           value={form.nameText}
+          aria-invalid={form.nameError !== '' ? true : undefined}
           maxLength={PROPERTY_LIMITS.nameCharsMax}
           autoFocus={!inherited}
           disabled={inherited}
@@ -448,11 +445,7 @@ function PropertyIdentity({ form, creating, inherited }: { readonly form: Proper
           }}
         />
       </label>
-      {form.nameError !== '' && (
-        <p className="property-error" role="alert">
-          {form.nameError}
-        </p>
-      )}
+      <ErrorToast message={form.nameError || undefined} />
       {!creating && form.nameError === '' && form.savedName !== form.nameText && <RenameHelp property={form.property} />}
     </>
   );

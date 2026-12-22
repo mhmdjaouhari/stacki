@@ -67,15 +67,16 @@
 .loop-settings-header-tools {
   display: flex;
   align-items: center;
-  margin-left: auto;
-  margin-right: 4px;
+  margin-inline-start: auto;
+  margin-inline-end: 4px;
 }
 
 /* "Match all": a compact menu beside the add button. */
 .loop-settings-match {
   width: auto;
   height: 24px;
-  padding: 0 6px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 6px;
   font-size: 12px;
 }
 
@@ -107,12 +108,13 @@
   flex: 1 1 auto;
   min-width: 0;
   height: 30px;
-  padding: 0 34px 0 10px;
+  padding-block: 0;
+  padding-inline: 10px 34px;
   background: transparent;
   color: var(--text);
   font-size: 12px;
   line-height: 30px;
-  text-align: left;
+  text-align: start;
 }
 .loop-settings-item-main:hover:not(:disabled) {
   background: transparent;
@@ -144,7 +146,7 @@
 /* Shown on hover (and keyboard focus), so the rows read as text at rest. */
 .loop-settings-item-remove {
   position: absolute;
-  right: 4px;
+  inset-inline-end: 4px;
   top: 50%;
   display: inline-flex;
   align-items: center;
@@ -233,30 +235,6 @@
   text-decoration: underline;
 }
 
-.loop-settings-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 4px 12px;
-  padding: 8px 6px 8px 10px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.loop-settings-notice > span {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* Something was unlinked: amber, and it stays until dismissed. */
-.loop-settings-notice.warning {
-  background: color-mix(in srgb, var(--amber) 18%, transparent);
-}
-.loop-settings-notice.error {
-  background: color-mix(in srgb, var(--red) 18%, transparent);
-}
-
 .loop-settings-partial {
   display: flex;
   flex-direction: column;
@@ -313,6 +291,8 @@
   padding: 2px 0 8px;
 }
 .loop-lineage-title {
+  display: flex;
+  align-items: center;
   color: var(--text-faint);
   font-size: 10px;
   font-weight: 600;
@@ -339,8 +319,8 @@
   text-overflow: ellipsis;
 }
 .loop-lineage-detail-inline {
-  margin-left: auto;
-  padding-left: 8px;
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
   color: var(--text-faint);
   font-size: 11px;
   white-space: nowrap;
@@ -355,16 +335,10 @@
   font-weight: 600;
 }
 .loop-lineage-detail {
-  padding-left: 18px;
+  padding-inline-start: 18px;
   color: var(--text-dim);
   font-size: 11px;
   line-height: 1.5;
-}
-.loop-lineage-note {
-  margin-top: 4px;
-  color: var(--text-faint);
-  font-size: 11px;
-  line-height: 1.45;
 }
 
 /* A filter or sort being edited: a raised panel under its row. Positioned by
@@ -395,7 +369,8 @@
    reads as titles. The row itself is what drags. */
 .loop-settings-picked {
   cursor: grab;
-  padding: 0 34px 0 4px;
+  padding-block: 0;
+  padding-inline: 4px 34px;
   min-height: 30px;
 }
 .loop-settings-item-drag {
@@ -412,7 +387,7 @@
 .loop-settings-picked-title {
   flex: 1 1 auto;
   min-width: 0;
-  padding-left: 4px;
+  padding-inline-start: 4px;
   color: var(--text);
   font-size: 12px;
   white-space: nowrap;
@@ -421,12 +396,6 @@
 }
 .loop-settings-picked-title.missing {
   color: var(--text-faint);
-}
-.loop-settings-picked.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-.loop-settings-picked.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .loop-settings-picked.is-dragging {
   opacity: 0.4;
@@ -538,7 +507,7 @@
 .loop-settings-picked .loop-settings-thumb {
   width: 20px;
   height: 20px;
-  margin-right: 6px;
+  margin-inline-end: 6px;
   border-radius: 3px;
 }
 .loop-settings-thumb img {
@@ -594,7 +563,7 @@
 .loop-settings-editor-control > .loop-bind-dot {
   position: absolute;
   top: -6px;
-  left: -6px;
+  inset-inline-start: -6px;
   z-index: 2;
 }
 .loop-bind-dot:hover:not(:disabled) {
@@ -656,15 +625,6 @@
 .loop-bind-name input[aria-invalid='true'] {
   background: rgba(255, 90, 90, 0.12);
 }
-.loop-bind-problem {
-  color: #ff8a8a;
-  font-size: 11px;
-}
-.loop-bind-note {
-  color: var(--text-dim);
-  font-size: 11px;
-  line-height: 1.4;
-}
 .loop-bind-actions {
   display: flex;
   justify-content: flex-end;
@@ -684,7 +644,7 @@
   background: var(--bg-hover);
 }
 .loop-bind-button.primary {
-  /* The app's action colour, as every Create and Save is; purple is for links to data. */
+  /* The app's action color, as every Create and Save is; purple is for links to data. */
   background: var(--accent);
   color: #fff;
 }
@@ -727,14 +687,15 @@
   width: 100%;
   min-width: 0;
   height: 30px;
-  padding: 0 8px 0 10px;
+  padding-block: 0;
+  padding-inline: 10px 8px;
   border: none;
   border-radius: 6px;
   background: rgba(146, 116, 255, 0.28);
   color: #c9bbff;
   font: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
 }
 .loop-linked-bar:hover:not(:disabled),
 .loop-linked-bar[aria-expanded='true'] {
@@ -773,7 +734,7 @@
   color: var(--text);
   font: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
 }
 .loop-linked-item:hover:not(:disabled) {
   background: var(--bg-hover);
@@ -798,7 +759,7 @@
   font-weight: 600;
 }
 .loop-linked-prop {
-  padding-left: 28px;
+  padding-inline-start: 28px;
 }
 .loop-linked-check {
   flex: 0 0 auto;
@@ -885,7 +846,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  text-align: left;
+  text-align: start;
   justify-content: flex-start;
 }
 .loop-source-extras .dp-row:hover:not(:disabled) {
@@ -903,7 +864,7 @@
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  text-align: left;
+  text-align: start;
   justify-content: flex-start;
 }
 .loop-field-extras .dp-row:hover:not(:disabled) {
@@ -957,17 +918,11 @@
   color: var(--text-dim);
   font: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
 }
 .loop-quiet-row:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text);
-}
-.loop-typed-note {
-  grid-column: 1 / -1;
-  color: var(--text-faint);
-  font-size: 11px;
-  line-height: 1.45;
 }
 .loop-typed-actions {
   grid-column: 1 / -1;
@@ -975,19 +930,13 @@
   justify-content: flex-end;
 }
 .loop-source-extras .dp-preview {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--text-faint);
 }
 
 /* A sort row being dragged, and where it will land. */
 .loop-settings-sortable {
   cursor: grab;
-}
-.loop-settings-sortable.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-.loop-settings-sortable.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .loop-settings-sortable.is-dragging {
   opacity: 0.4;
@@ -997,7 +946,7 @@
    the space before its label, so the row's text never moves. */
 .loop-settings-item-grip {
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 50%;
   display: flex;
   width: 10px;
@@ -1012,16 +961,12 @@
 }
 
 /* Custom code for a filter or a sort: monospace, on the field fill. */
-/* A section as code: the prop field's `{}` and red note, in a section's spacing. */
 .loop-settings-section:hover .prop-expr-toggle:not(.on) {
   color: var(--text-dim);
 }
 /* The label's flex gap already is the toggle's own 4px margin; both would double it. */
 .loop-settings-label > .prop-expr-toggle {
-  margin-left: 0;
-}
-.loop-settings-section > .prop-field-note {
-  margin: 0;
+  margin-inline-start: 0;
 }
 .loop-section-code {
   min-width: 0;
@@ -1040,17 +985,13 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
+.loop-typed-input .expr-input.invalid,
 .loop-settings-code .expr-input.invalid {
   background: rgba(255, 80, 80, 0.12);
 }
-.loop-settings-code-problem {
-  color: #ff8a8a;
-  font-size: 11px;
-}
 
 /* A new component prop's settings (NewPropForm.tsx), in the loop dialog's
-   look. A name with a problem says so in red words beneath it; the field
-   itself keeps its fill, so the problem reads as text, not as an alarm. */
+   look. A name with a problem takes the error tint and says why in a toast. */
 .new-prop-form .loop-bind-name {
   /* Stated here too: opened from a field's dot, the form sits inside the
      field's .props-field, whose `label { display: block }` would stack each
@@ -1145,15 +1086,14 @@
 .new-prop-list-field .dd-trigger {
   white-space: nowrap;
 }
-/* A list or group's own fields: indented on a quiet fill, never a rule. */
+/* A list or group's own fields: indented under it and spaced, never a filled box (it sits inside the property
+   editor's card, and a group inside a group would be a third), never a rule. */
 .property-nested-fields {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-left: 12px;
-  padding: 8px;
-  border-radius: 6px;
-  background: var(--bg-hover);
+  margin-inline-start: 12px;
+  padding-block: 2px;
 }
 .property-nested-title {
   color: var(--text-dim);
@@ -1171,10 +1111,10 @@
   color: var(--text);
   font: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
 }
 .list-item-nested-count {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--text-dim);
 }
 .list-item-nested-body {
@@ -1182,11 +1122,7 @@
   flex-direction: column;
   gap: 6px;
   margin-top: 6px;
-  padding-left: 10px;
-}
-.new-prop-note {
-  color: var(--text-dim);
-  font-size: 11px;
+  padding-inline-start: 10px;
 }
 .new-prop-add {
   display: inline-flex;
@@ -1200,6 +1136,40 @@
   padding: 4px 4px 0;
   flex-shrink: 0;
 }
+/* A bound field's own values above its data (BoundValueChoices.tsx): a dim
+   heading and the values as filled buttons that wrap, one click each. */
+.dp-values {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 6px 6px;
+}
+.dp-values-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.dp-values-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dp-value {
+  height: 22px;
+  padding-block: 0;
+  padding-inline: 8px;
+  border: none;
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.dp-value:hover {
+  background: var(--bg-active);
+}
 /* The picker's first row in a component: a new prop for this field. */
 .dp-new-prop {
   display: flex;
@@ -1209,14 +1179,15 @@
   gap: 8px;
   width: 100%;
   height: 28px;
-  padding: 0 8px 0 6px;
+  padding-block: 0;
+  padding-inline: 6px 8px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: #b9a6ff;
   font: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
 }
 .dp-new-prop:hover:not(:disabled) {
   background: var(--bg-hover);
@@ -1225,25 +1196,16 @@
   color: var(--text-dim);
 }
 .dp-new-prop-reason {
-  padding: 0 8px 6px 28px;
+  padding-block: 0 6px;
+  padding-inline: 28px 8px;
   color: var(--text-dim);
   font-size: 11px;
 }
 .dp-kind-icon {
   display: inline-flex;
   flex: 0 0 auto;
-  margin-right: 6px;
+  margin-inline-end: 6px;
   color: var(--text-dim);
-}
-/* Advice under an attribute's Name: muted words in a filled box. */
-.attr-name-note {
-  margin-top: 4px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-dim);
-  font-size: 11px;
-  line-height: 1.4;
 }
 /* An element's attributes connected to an attributes prop: the purple chip
    in the header, and the line naming what an instance adds. */
@@ -1264,6 +1226,86 @@
 .attrs-bound-chip:hover,
 .attrs-bound-chip[aria-expanded='true'] {
   background: rgba(146, 116, 255, 0.38);
+}
+/* The Attributes header's connect handle: the shared .bind-handle (styles.css),
+   its 12px purple dot growing into the 18px + on hover or keyboard focus, with
+   the same transition. Two things differ, because the header has no label
+   element for the field rule to reveal it from: the dot is always shown, and
+   it sits in the row's flow right after the label instead of on a control's
+   corner. Its footprint stays 12px (negative margins while grown) so the row
+   never shifts; logical margins keep it right of the label in left to right
+   and left of it in right to left. */
+.attrs-label-row > .bind-handle.attrs-connect {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-block: 0;
+  margin-inline: 6px 0;
+  opacity: 1;
+  pointer-events: auto;
+  transition:
+    width 0.1s ease,
+    height 0.1s ease,
+    margin 0.1s ease;
+}
+.attrs-label-row > .bind-handle.attrs-connect:hover,
+.attrs-label-row > .bind-handle.attrs-connect:focus-visible {
+  inset: auto;
+  width: 18px;
+  height: 18px;
+  margin-block: -3px;
+  margin-inline: 3px -3px;
+}
+.attrs-label-row > .bind-handle.attrs-connect:focus-visible .bind-dot {
+  opacity: 0;
+}
+.attrs-label-row > .bind-handle.attrs-connect:focus-visible .bind-plus {
+  opacity: 1;
+}
+/* The Attributes header: the label, the connect dot or chip right after it,
+   and the + at the row's end (logical, so it is the start in right to left). */
+.attrs-label-row > [data-attribute-editor-trigger] {
+  margin-inline-start: auto;
+}
+/* An instance's "img attributes": the tag its component passes attributes to. */
+.attrs-tag-type {
+  margin-inline-start: 4px;
+  color: var(--text-faint);
+  font-weight: 400;
+}
+/* The connected spread in the list: "+ items in {} rest ?", dim, where an
+   instance's attributes land. Nothing to click but the help mark's tooltip. */
+.attr-row.attrs-items-row {
+  cursor: default;
+  gap: 6px;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.03);
+}
+.attr-row.attrs-items-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.attrs-items-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgba(146, 116, 255, 0.28);
+  color: #c9bbff;
+  font-size: 11px;
+}
+.attrs-items-chip bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attrs-items-help {
+  display: inline-flex;
+  color: var(--text-faint);
+  cursor: help;
 }
 
 /* The sections both places a prop is edited share (PropertySections.tsx): the
@@ -1301,7 +1343,7 @@
 .property-code-heading .prop-expr-toggle,
 .property-options-heading .prop-expr-toggle,
 .property-type-heading .prop-expr-toggle {
-  margin-left: 2px;
+  margin-inline-start: 2px;
 }
 .property-options:hover .prop-expr-toggle:not(.on),
 .new-prop-code-type:hover .prop-expr-toggle:not(.on) {
@@ -1328,8 +1370,7 @@
    a long type would widen the line and bring a scrollbar with it. */
 .expr-input.property-code .cm-placeholder {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  inset-inline: 8px;
   overflow: hidden;
   font-family: var(--mono);
   text-overflow: ellipsis;

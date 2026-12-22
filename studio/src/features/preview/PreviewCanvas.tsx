@@ -17,9 +17,16 @@ import { useLiveValue } from '../../../vendor/stacki/src/ui/liveValue';
 import { PreviewOverlays } from '../../../vendor/stacki/src/features/preview/PreviewOverlays';
 import { StudioAppOverlays } from '../apps/StudioApps';
 import { GuideOverlay } from '../../../vendor/stacki/src/features/preview/GuideOverlay';
-import { useColumnGuide, type ShownGuide } from '../../../vendor/stacki/src/features/preview/guideSettings';
+import { studioGuideSubject, useColumnGuide, type ShownGuide } from '../../../vendor/stacki/src/features/preview/guideSettings';
 import { outlineInfo, outlineNode } from './outlineInfo';
 import { useMemo, useRef, type CSSProperties } from 'react';
+import { InspectorOnlyBar } from '../../../vendor/stacki/src/features/preview/PreviewToolbar';
+import { CanvasDropOverlay } from '../../../vendor/stacki/src/features/preview/CanvasDropOverlay';
+import { can, type RoleView } from '../../../vendor/stacki/shared/properties/projectRoles';
+import { limitsEditing } from '../../../vendor/stacki/shared/properties/projectRoles';
+import { useStudioRole } from '../roles/useEditorRole';
+import { canvasGestures } from '../roles/canvasGestures';
+import { useStudioCanvasGestures, type CanvasGestureHost } from './useStudioCanvasGestures';
 import { PreviewToolbar, type PreviewDevice, type PreviewInspectorActions } from '../../../vendor/stacki/src/features/preview/PreviewToolbar';
 import CanvasView from '../../../vendor/stacki/src/features/preview/CanvasView';
 import { useProjectBreakpoints } from '../../../vendor/stacki/src/ipc/useProjectBreakpoints';
@@ -58,13 +65,27 @@ interface Props {
   /** Shown at the start of the toolbar row, before the breadcrumbs (Studio's header). */
   readonly leading?: React.ReactNode;
   readonly openComponent?: ((name: string, id: string, occurrence: number) => void) | undefined;
+  readonly move: CanvasGestureHost['move'];
 }
 export function PreviewCanvas(props: Props) {
-  useStudioCanvasText(props);
+  const role = useStudioRole();
+  const gestures = canvasGestures(role);
+  useStudioCanvasText(props, role);
+  useStudioCanvasGestures({
+    role,
+    file: props.file,
+    source: props.document?.ready ? props.document.text.toString() : undefined,
+    nodes: props.nodes,
+    components: props.components,
+    preview: props.preview,
+    select: props.select,
+    move: props.move,
+  });
   const interaction = useCanvasInteraction({
     projectKey: props.projectName,
     url: props.preview.url,
-    available: props.device !== 'canvas' && !props.collection,
+    // Interact mode is switched from the bar, so a role without the bar stays in select mode.
+    available: gestures.bar && props.device !== 'canvas' && !props.collection,
     frame: props.preview.frame,
     post: props.preview.send,
     subscribeLoad: props.preview.subscribeLoad,
@@ -73,7 +94,9 @@ export function PreviewCanvas(props: Props) {
     pages: props.sitePages,
   });
   const { resolved: breakpoints, desktopFramePx } = useProjectBreakpoints(props.projectName);
-  const sizing = usePreviewSizing(props.device, props.dimensions, breakpoints, { deviceShortcuts: true, desktopFramePx }, props.onDevice);
+  const viewKey = `${props.projectName}\n${props.file}`;
+  // The device keys belong to the bar's buttons, so they go with it.
+  const sizing = usePreviewSizing(props.device, props.dimensions, breakpoints, { deviceShortcuts: gestures.bar, desktopFramePx, viewKey }, props.onDevice);
   useCursorScale(props.preview, sizing.viewport.scale);
   useCursorChatShortcut({
     preview: props.preview,
@@ -83,34 +106,43 @@ export function PreviewCanvas(props: Props) {
   const columnGuide = useColumnGuide({
     projectKey: `${location.origin} ${props.projectName}`,
     metrics: props.preview.guide,
-    available: props.device !== 'canvas' && !props.collection,
+    available: gestures.bar && props.device !== 'canvas' && !props.collection,
     frame: { post: props.preview.send, subscribeLoad: props.preview.subscribeLoad },
+    subject: studioGuideSubject(props.file),
   });
   return (
     <main className="studio-center" data-canvas-interactive={interaction.active}>
-      <div className="studio-preview-toolbar">
-        {props.leading}
-        <PreviewToolbar
-          breakpoints={breakpoints}
-          crumbs={[...(props.pageLabel ? [{ id: undefined, label: props.pageLabel }] : []), ...crumbsFor(props.nodes, props.selected)]}
-          onCrumb={(id) => props.select(id ?? 'layout')}
-          activeDevice={sizing.activeDevice}
-          onDevice={props.onDevice}
-          {...(props.device === 'canvas'
-            ? {}
-            : {
-                sizing: {
-                  width: sizing.viewport.width,
-                  scale: sizing.viewport.scale,
-                  onWidth: sizing.setWidth,
-                  onFit: () => props.onDevice('desktop'),
-                },
-              })}
-          guide={columnGuide.menu}
-          interaction={interaction}
-          inspector={props.collection ? undefined : props.inspector}
-        />
-      </div>
+      {gestures.bar ? (
+        <div className="studio-preview-toolbar">
+          {props.leading}
+          <PreviewToolbar
+            breakpoints={breakpoints}
+            crumbs={[...(props.pageLabel ? [{ id: undefined, label: props.pageLabel }] : []), ...crumbsFor(props.nodes, props.selected)]}
+            onCrumb={(id) => props.select(id ?? 'layout')}
+            activeDevice={sizing.activeDevice}
+            onDevice={sizing.pickDevice}
+            {...(props.device === 'canvas'
+              ? {}
+              : {
+                  sizing: {
+                    width: sizing.viewport.width,
+                    scale: sizing.viewport.scale,
+                    onWidth: sizing.setWidth,
+                    onFit: () => sizing.pickDevice('desktop'),
+                  },
+                })}
+            guide={columnGuide.menu}
+            interaction={interaction}
+            inspector={props.collection ? undefined : props.inspector}
+          />
+        </div>
+      ) : (
+        // Collapsed, the bar keeps Studio's header (the fork has no title bar row) and the button that opens the right panel.
+        <div className="studio-preview-toolbar">
+          {props.leading}
+          {!props.collection && props.inspector && <InspectorOnlyBar inspector={props.inspector} />}
+        </div>
+      )}
       {props.collection && props.document ? (
         <CollectionEditor document={props.document} />
       ) : (
@@ -124,23 +156,28 @@ export function PreviewCanvas(props: Props) {
 }
 // Text editing on the canvas, with the text the selected instance's props and
 // slot show marked and editable as on the page itself.
-function useStudioCanvasText(props: Props) {
+function useStudioCanvasText(props: Props, role: RoleView) {
   const components = useSameComponents(props.components);
   const translate = useTranslate();
+  const text = studioCanvasText(
+    props.file,
+    props.document,
+    props.nodes,
+    {
+      components,
+      selected: props.selected,
+      // A limited role without the CMS is not offered CMS text it could not save.
+      content: limitsEditing(role.editorOff) && !can(role, 'panel:cms') ? 'page' : 'all',
+    },
+    translate,
+  );
   useCanvasText({
-    document: studioCanvasText(
-      props.file,
-      props.document,
-      props.nodes,
-      {
-        components,
-        selected: props.selected,
-      },
-      translate,
-    ),
+    document: canvasGestures(role).text ? text : undefined,
     frame: props.preview.frame,
     url: props.preview.url,
     post: props.preview.send,
+    // The copy the selection outline is drawn on.
+    occurrence: props.preview.outlines.selected?.occurrence,
     subscribeLoad: props.preview.subscribeLoad,
   });
 }
@@ -176,8 +213,10 @@ function PreviewSurface({
   const { resolved: breakpoints, desktopFramePx } = useProjectBreakpoints(props.projectName);
   // A page that is already ready costs no request: the first read waits long enough for it to arrive.
   const startup = useStartupView(!loading.ready, 1500);
+  // `dir="ltr"`: the canvas shows the person's own site and the overlays drawn over it in page coordinates, so it never mirrors
+  // when Stacki's own interface is in Arabic or Hebrew.
   return (
-    <div className="preview-frame-wrap" ref={sizing.wrapRef} data-preview-loading={!loading.ready} aria-busy={!loading.ready}>
+    <div dir="ltr" className="preview-frame-wrap" ref={sizing.wrapRef} data-preview-loading={!loading.ready} aria-busy={!loading.ready}>
       {props.preview.url &&
         (props.device === 'canvas' ? (
           <CanvasView
@@ -190,7 +229,16 @@ function PreviewSurface({
         ) : (
           <DesignFrame key={loading.attempt} interactive={interactive ?? false} props={props} sizing={sizing} shownGuide={shownGuide} />
         ))}
-      {!loading.ready && <PreviewLoading slow={loading.slow} wait={loading.wait} frameError={loading.frameError} retry={loading.retry} startup={startup} />}
+      {!loading.ready && (
+        <PreviewLoading
+          slow={loading.slow}
+          wait={loading.wait}
+          frameError={loading.frameError}
+          retry={loading.retry}
+          attempt={loading.attempt}
+          startup={startup}
+        />
+      )}
     </div>
   );
 }
@@ -242,13 +290,15 @@ function CanvasOverlays({
     ? {
         width: sizing.viewport.width * sizing.viewport.scale,
         height: sizing.viewport.height * sizing.viewport.scale,
-        borderRadius: sizing.fit === 'framed' ? 10 * sizing.viewport.scale : 0,
+        borderRadius: 10 * sizing.viewport.scale,
       }
-    : { width: '100%', height: '100%', borderRadius: 0 };
+    : { ...sizing.fillStyle, height: '100%', borderRadius: 0 };
+  // The overlays are drawn in the page's own coordinates over the user's site, which never mirrors, so they stay left to right.
   return (
-    <div className={`preview-overlay-layer ${sizing.width && sizing.fit === 'framed' ? '' : 'full'}`} style={style}>
+    <div dir="ltr" className={`preview-overlay-layer ${sizing.width ? '' : 'full'}`} style={style}>
       {/* First in the layer, so the outlines and spacing bands paint over it. */}
       {shownGuide && <GuideOverlay {...shownGuide} scale={sizing.viewport.scale} />}
+      <CanvasDropOverlay scale={sizing.viewport.scale} overlayInfo={(path) => outlineInfo(props.nodes, path)} />
       <CollaboratorOutlines
         peers={props.collaborators}
         nodes={props.nodes}

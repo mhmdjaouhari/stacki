@@ -3,6 +3,7 @@
 import { boolean, count, data, dictionary, list, nullable, object, optional, pathText, record, text } from '../../shared/core/boundary';
 import type { Data } from '../../shared/core/boundary';
 import type { LocalePreference } from '../../shared/core/i18n/locales';
+import { parseAutoCompactPercent } from '../../shared/properties/ai/autoCompact';
 import { parseLocalePreferenceValue } from '../../shared/ipc/localeChannel';
 import type { ContentCollection } from '../content/contentEntries';
 import type { DynamicEntry } from '../lib/mainTypes';
@@ -22,8 +23,18 @@ export interface AppSettings {
   readonly aiTrackChanges: boolean;
   /** Ask the person to Keep each AI change; off (the default): edits apply at once and show "Applied", with Undo. */
   readonly aiReviewChanges: boolean;
+  /** The share of the context window at which Claude compacts by itself (30 to 95); absent: the agent's own default. */
+  readonly aiAutoCompactPercent?: number;
+  /** Draw CSS values in code editors as chips (variables, easings, shadows, gradients, clip-paths); on unless turned off. */
+  readonly codeChips: boolean;
+  /** Always show the preview's server status dot beside the address; off (the default): it shows only while the server needs a look. */
+  readonly showServerStatus: boolean;
+  /** Format a file with the project's own Prettier when it is saved from a code editor; on unless turned off. */
+  readonly formatOnSave: boolean;
   /** The interface language the renderer last chose (docs/i18n-playbook.md, "Main process"); "system" follows the operating system. */
   readonly localePreference: LocalePreference;
+  /** The last one-time HTTP cache cleanup that finished (electron/app/httpCacheCleanup.ts); 0: none. */
+  readonly httpCacheCleanupVersion: number;
 }
 
 export function parseSettings(input: unknown): AppSettings {
@@ -34,9 +45,18 @@ export function parseSettings(input: unknown): AppSettings {
     usageLastAttemptDay: optional(text),
     appsPersonHidden: optional(boolean),
     aiAskBeforeTrust: optional(boolean),
-    aiTrackChanges: optional(boolean),
-    aiReviewChanges: optional(boolean),
-    localePreference: optional(parseLocalePreferenceValue),
+    // A damaged value of a convenience preference falls back to its default alone, rather than resetting every setting.
+    // The privacy and trust fields above stay strict: a damaged file must never quietly turn their protection off.
+    // A key this version does not know (an old `canvasScrollbar`) is never read at all.
+    aiTrackChanges: defaultWhenInvalid(boolean),
+    aiReviewChanges: defaultWhenInvalid(boolean),
+    aiAutoCompactPercent: optional(parseAutoCompactPercent), // Strict: the in-app setter relies on it (main.ts withAutoCompactPercent).
+    codeChips: defaultWhenInvalid(boolean),
+    showServerStatus: defaultWhenInvalid(boolean),
+    formatOnSave: defaultWhenInvalid(boolean),
+    localePreference: defaultWhenInvalid(parseLocalePreferenceValue),
+    // Housekeeping: a damaged value reads as never run, and the cleanup runs again.
+    httpCacheCleanupVersion: defaultWhenInvalid(count),
   })(input);
   if (value.usageNoticeVersion !== undefined && value.usageNoticeVersion > 10) {
     throw new Error('Settings: invalid usage notice version');
@@ -52,10 +72,29 @@ export function parseSettings(input: unknown): AppSettings {
     aiAskBeforeTrust: value.aiAskBeforeTrust ?? false,
     aiTrackChanges: value.aiTrackChanges ?? true,
     aiReviewChanges: value.aiReviewChanges ?? false,
+    codeChips: value.codeChips ?? true,
+    showServerStatus: value.showServerStatus ?? false,
+    formatOnSave: value.formatOnSave ?? true,
     localePreference: value.localePreference ?? 'system',
+    httpCacheCleanupVersion: value.httpCacheCleanupVersion ?? 0,
     ...(value.usageLastAttemptDay === undefined ? {} : { usageLastAttemptDay: value.usageLastAttemptDay }),
+    ...(value.aiAutoCompactPercent === undefined ? {} : { aiAutoCompactPercent: value.aiAutoCompactPercent }),
   };
 }
+// An absent value, or one its parser refuses, reads as absent, so the caller's default applies to that field only.
+function defaultWhenInvalid<T>(parse: (input: unknown) => T): (input: unknown) => T | undefined {
+  return (input) => {
+    if (input === undefined) {
+      return undefined;
+    }
+    try {
+      return parse(input);
+    } catch {
+      return undefined; // A refused value is expected data on disk, not a programmer error.
+    }
+  };
+}
+
 export const parseRecents = list(object({ path: pathText, name: text, openedAt: count }));
 
 export interface Collection extends ContentCollection {

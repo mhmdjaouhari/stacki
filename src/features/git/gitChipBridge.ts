@@ -2,6 +2,7 @@ import { gitTransport } from '../../ipc/gitTransport';
 import type { IpcResults, WireFileKind, WireGitInfo } from '../../../shared/ipc/ipcResults';
 import type { Parser } from '../../../shared/core/boundary';
 import { boolean, count, list, object, optional, pathText, record, text } from '../../../shared/core/boundary';
+import { parseFileGitState } from '../../../shared/ipc/fileExplorer';
 import { parseOptionalMessageRef } from '../../../shared/core/i18n/messageReference';
 import { parseIpcPayload } from '../../../shared/ipc/ipcPayloads';
 import { failureOf, type Failure } from '../../lib/cleanError';
@@ -18,6 +19,7 @@ const repository = object({
   trunk: optional(text),
   defaultBranch: optional(text),
   dirtyFiles: optional(list(pathText)),
+  changedLines: optional(count),
   hasUpstream: optional(boolean),
 });
 function fileKind(input: unknown): WireFileKind {
@@ -48,7 +50,9 @@ const statusFileFields = object({
 });
 function statusFile(input: unknown) {
   const value = record(input);
-  return { ...statusFileFields(value), from: optional(pathText)(value['from']) };
+  const state = optional(parseFileGitState)(value['state']);
+  const file = { ...statusFileFields(value), from: optional(pathText)(value['from']) };
+  return state === undefined ? file : { ...file, state };
 }
 export function parseGitInfo(input: unknown): IpcResults['git:info'] {
   const value = record(input);
@@ -159,6 +163,23 @@ export function readIncomingGitCommits(projectPath: string, branch: string) {
 export function pullGitBranch(projectPath: string, branch: string) {
   const payload = parseIpcPayload('git:pull', { projectPath, branch });
   return gitRequest(parseMergeResult, () => gitTransport.gitPull(payload));
+}
+function parseRestoreFile(input: unknown): IpcResults['git:restoreFile'] {
+  const value = record(input);
+  const missing = optional(boolean)(value['missing']);
+  const message = optional(text)(value['message']);
+  const messageRef = parseOptionalMessageRef(value['messageRef']);
+  return {
+    ok: boolean(value['ok']),
+    ...(missing === undefined ? {} : { missing }),
+    ...(message === undefined ? {} : { message }),
+    ...(messageRef === undefined ? {} : { messageRef }),
+  };
+}
+/** One file back to how `reference` had it: a commit's hash, or `HEAD` for the last commit (what Discard goes back to). */
+export function restoreGitFile(projectPath: string, reference: string, path: string) {
+  const payload = parseIpcPayload('git:restoreFile', { projectPath, ref: reference, path });
+  return gitRequest(parseRestoreFile, () => gitTransport.gitRestoreFile(payload));
 }
 export function resolveGitMerge(projectPath: string, branch: string, choices: unknown) {
   const payload = parseIpcPayload('git:resolveMerge', { projectPath, branch, choices });

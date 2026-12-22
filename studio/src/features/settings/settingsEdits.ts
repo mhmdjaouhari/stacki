@@ -1,3 +1,4 @@
+import { LIMITS } from '../../../vendor/stacki/shared/core/limits';
 import { relativeImport } from '../source/imports';
 import { frontmatterRange } from '../source/frontmatter';
 import { parsePage } from '../source/source';
@@ -5,6 +6,8 @@ import type { Attr } from '../../../vendor/stacki/shared/page/pageNode';
 import type { InlineNode } from '../../../vendor/stacki/src/features/props/RichContent';
 import { serializeNodes } from '../../../vendor/stacki/electron/parse/astroSerialize';
 import { applyEdits, attributeEdit, bounds, nodeAt, type Edit, type ParserNode } from '../source/source';
+import { writeAttributes } from './attributeEdit';
+import type { PropPlacements } from '../../../vendor/stacki/src/editor/editGestures';
 
 export function setAttributes(source: string, id: string, values: Readonly<Record<string, Attr | undefined>>) {
   for (const [name, value] of Object.entries(values)) {
@@ -18,8 +21,9 @@ export function inlineContentEdit(source: string, id: string, nodes: readonly In
   return innerContentEdit(source, id, serializeInline(nodes));
 }
 function serializeInline(nodes: readonly InlineNode[], depth = 0): string {
-  if (depth > 50 || nodes.length > 10_000) {
-    throw new Error('Content exceeds editing limits');
+  // The depth bound keeps this recursion inside the stack; the number of nodes is the content's own.
+  if (depth > LIMITS.treeDepthMax) {
+    throw new Error('Content nests too deeply to edit');
   }
   return nodes
     .map((node): string => {
@@ -57,7 +61,8 @@ export function innerContentEdit(source: string, id: string, content: string): E
   if (/\/\s*>$/.test(written)) {
     return { ...range, text: written.replace(/\/\s*>$/, '>') + content + `</${node.name}>` };
   }
-  const end = source.lastIndexOf('</', range.end);
+  // Searched from the node's last character: `range.end` itself may open the parent's closing tag.
+  const end = source.lastIndexOf('</', range.end - 1);
   if (end < range.start) {
     throw new Error('This node cannot contain content');
   }
@@ -73,7 +78,7 @@ export function nodeTextEdit(source: string, id: string, value: string): Edit {
     return headEdit(source, node, value);
   }
   if (node.kind === 'raw') {
-    const end = source.lastIndexOf('</', range.end);
+    const end = source.lastIndexOf('</', range.end - 1);
     // A quoted attribute may contain ">"; the parser already found the
     // exact inner content, so measure back from the closing tag instead.
     const start = end - node.inner.length;
@@ -113,9 +118,14 @@ export function frontmatterEdit(source: string, value: string): Edit {
     : { start, end: start, text: `---${eol}${content}${eol}---${eol}` };
 }
 
-export function assetProp(source: string, id: string, file: string, name: string, asset: string) {
+export function assetProp(source: string, id: string, file: string, name: string, asset: string, placements?: PropPlacements) {
+  // A value that must stand beside a spread goes through the writer that places it.
+  const write = (page: string, value: Attr): string =>
+    placements !== undefined && Object.hasOwn(placements, name)
+      ? writeAttributes(page, id, { [name]: value }, placements)
+      : setAttributes(page, id, { [name]: value });
   if (asset.startsWith('public/')) {
-    return setAttributes(source, id, { [name]: { type: 'string', value: '/' + asset.slice(7) } });
+    return write(source, { type: 'string', value: '/' + asset.slice(7) });
   }
   const parsed = parsePage(source);
   if (!parsed.editable) {
@@ -132,16 +142,24 @@ export function assetProp(source: string, id: string, file: string, name: string
     throw new Error('No available import name');
   }
   const node = nodeAt(source, id);
-  source = setAttributes(source, id, {
-    [name]: { type: 'expr', value: node.kind === 'element' ? binding + '.src' : binding },
-  });
-  if (!existing) {
-    const eol = parsed.model.eol;
-    const offset = source.startsWith('---\r\n') ? 5 : 4;
-    const line = `import ${binding} from ${JSON.stringify(specifier)};${eol}`;
-    source = parsed.model.hadFrontmatter ? source.slice(0, offset) + line + source.slice(offset) : `---${eol}${line}---${eol}${source}`;
+  source = write(source, { type: 'expr', value: node.kind === 'element' ? binding + '.src' : binding });
+  return existing ? source : withImport(source, `import ${binding} from ${JSON.stringify(specifier)};`, parsed.model);
+}
+
+// The opening fence is not always the file's first four characters: a byte order mark,
+// blank lines or trailing spaces may surround it, and an offset that assumes otherwise
+// joins the import to the fence, which breaks the page.
+function withImport(source: string, statement: string, model: { readonly eol: string; readonly hadFrontmatter: boolean }): string {
+  const line = `${statement}${model.eol}`;
+  if (!model.hadFrontmatter) {
+    const start = source.startsWith('\uFEFF') ? 1 : 0;
+    return `${source.slice(0, start)}---${model.eol}${line}---${model.eol}${source.slice(start)}`;
   }
-  return source;
+  const fence = /^\s*---[^\S\r\n]*\r?\n/.exec(source);
+  if (!fence) {
+    throw new Error('Fix the page syntax before choosing an asset.');
+  }
+  return fence[0] + line + source.slice(fence[0].length);
 }
 
 function headEdit(source: string, node: Extract<ParserNode, { kind: 'map' | 'cond' }>, value: string): Edit {

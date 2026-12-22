@@ -10,7 +10,9 @@
 // Every rule is an error: a finding either blocks the change or carries a
 // stated reason in a disable comment (stacki/require-disable-reason).
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'oxlint';
+import { moduleRedirects, redirectModuleSpecifiers } from './studio/scripts/moduleRedirects.ts';
 
 const VENDOR = 'studio/vendor/stacki';
 
@@ -19,7 +21,7 @@ const VENDOR = 'studio/vendor/stacki';
 // imports it rewrites to point into Studio. Their imports cross into studio/ by
 // design, so the import-structure rule does not apply to them.
 const inventory: unknown = JSON.parse(readFileSync(new URL('./studio/scripts/shared-source.json', import.meta.url), 'utf8'));
-function inventoryPaths(key: 'adapters' | 'modules' | 'imports'): string[] {
+function inventoryPaths(key: 'files' | 'adapters' | 'modules' | 'imports'): string[] {
   if (typeof inventory !== 'object' || inventory === null || !(key in inventory)) {
     throw new Error(`shared-source.json has no ${key}`);
   }
@@ -29,7 +31,29 @@ function inventoryPaths(key: 'adapters' | 'modules' | 'imports'): string[] {
   }
   return typeof value === 'object' && value !== null ? Object.keys(value) : [];
 }
-const ASSEMBLED = [...inventoryPaths('adapters'), ...inventoryPaths('modules'), ...inventoryPaths('imports')];
+// Since 1.4.34 assemble writes no stub for a `modules` entry: it rewrites every import of one,
+// in any vendored file, to Studio's module (studio/scripts/moduleRedirects.ts). Those files
+// are found the way assemble finds them, by running the same rewrite on each root source.
+const SOURCE_FILE = /\.(?:tsx?|mts)$/;
+function redirectedPaths(): string[] {
+  const modules: unknown = typeof inventory === 'object' && inventory !== null ? Reflect.get(inventory, 'modules') : undefined;
+  if (typeof modules !== 'object' || modules === null) {
+    throw new Error('shared-source.json has no modules');
+  }
+  const targets = Object.fromEntries(Object.entries(modules).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+  const redirects = moduleRedirects(targets, path.resolve(import.meta.dirname, 'studio'));
+  const vendorRoot = path.resolve(import.meta.dirname, VENDOR);
+  // Replaced files are not in this checkout (tools/prune.mts) and are never copied.
+  const replaced = new Set([...inventoryPaths('adapters'), ...inventoryPaths('modules')]);
+  return inventoryPaths('files').filter((file) => {
+    if (replaced.has(file) || !SOURCE_FILE.test(file)) {
+      return false;
+    }
+    const text = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
+    return redirectModuleSpecifiers(file, text, redirects, vendorRoot) !== text;
+  });
+}
+const ASSEMBLED = [...inventoryPaths('adapters'), ...inventoryPaths('modules'), ...inventoryPaths('imports'), ...redirectedPaths()];
 
 // AGENTS.md §12: no abbreviations. Word → what to write instead. Checked word
 // by word on every declared name (tools/oxlint-plugin/naming.mts). Loop
@@ -462,7 +486,8 @@ export default defineConfig({
       files: vendor(['shared/**/*.{ts,tsx}']),
       rules: { 'stacki/restricted-syntax': ['error', ...NO_WHOLE_FILE_REGENERATION] },
     },
-    { files: vendor(['src/**/*.{ts,tsx}']), rules: { 'stacki/source-layers': ['error', SOURCE_LAYERS] } },
+    // Upstream's no-native-title (AGENTS.md, as in its eslint.config.mjs): the app's own tooltips, never the browser's.
+    { files: vendor(['src/**/*.{ts,tsx}']), rules: { 'stacki/source-layers': ['error', SOURCE_LAYERS], 'stacki/no-native-title': 'error' } },
     { files: vendor(['electron/**/*.ts']), rules: { 'stacki/source-layers': ['error', ELECTRON_AREAS] } },
     { files: vendor(['shared/**/*.ts']), rules: { 'stacki/source-layers': ['error', SHARED_AREAS] } },
     { files: vendor(ASSEMBLED), rules: { 'stacki/source-layers': 'off' } },

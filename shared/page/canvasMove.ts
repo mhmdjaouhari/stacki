@@ -54,8 +54,6 @@ export interface CanvasMoveDrop {
 }
 
 export const CANVAS_MOVE_LIMITS = {
-  /** A scope is a file path and a bar; a project path is far shorter. */
-  scopeCharsMax: 1_000,
   /** A node and the one comment that labels it. */
   countMax: 2,
 } as const satisfies Record<string, number>;
@@ -64,6 +62,9 @@ export const CANVAS_MOVE_LIMITS = {
 const PLACED_KINDS: ReadonlySet<string> = new Set(['element', 'component']);
 
 const NODE_PATH = /^\d+(\.\d+)*$/;
+
+// Steps in the path of a node as deep as a tree goes: one per level, the root's included.
+const NODE_TRAIL_STEPS_MAX = LIMITS.treeDepthMax + 1;
 
 /**
  * The move a drop makes on the canvas, or undefined when the canvas should leave it to
@@ -210,10 +211,12 @@ export function parseCanvasMove(input: unknown): CanvasMove | undefined {
   const scope = record['scope'];
   const count = record['count'];
   const index = record['index'];
-  const from = trailOf(record['from']);
-  const parent = trailOf(record['parent']);
+  // A node's path has a step per level, so the deepest node's has one more
+  // than the deepest parent's: the parent bound is what listAt asserts.
+  const from = trailOf(record['from'], NODE_TRAIL_STEPS_MAX);
+  const parent = trailOf(record['parent'], LIMITS.treeDepthMax);
   const anchor = anchorOf(record['anchor']);
-  if (typeof scope !== 'string' || scope.length > CANVAS_MOVE_LIMITS.scopeCharsMax || (scope !== '' && !scope.endsWith('|'))) {
+  if (typeof scope !== 'string' || (scope !== '' && !scope.endsWith('|'))) {
     return undefined;
   }
   if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1 || count > CANVAS_MOVE_LIMITS.countMax) {
@@ -338,6 +341,47 @@ function beforeGap(
   return undefined;
 }
 
+/**
+ * One `data-avb-p` token or marker path after the node at `deleted` (a token, scope included) is
+ * deleted: its later siblings, and everything under them, move up one place. Why: a delete shown
+ * ahead of its render (electron/preload/framePendingDelete.ts) must leave the canvas numbered as
+ * the new source is, or the next edit, planned over that source, names the wrong node. The deleted
+ * node's own paths are returned unchanged (its nodes are out of the document), as are other files'.
+ */
+export function renumberedDeletePath(token: string, deleted: string): string {
+  const target = splitCanvasPath(deleted);
+  assert(target !== undefined, 'renumberedDeletePath: the deleted node has a path');
+  assert(target.trail.length > 0, 'renumberedDeletePath: the deleted node has a place in a list');
+  if (!token.startsWith(target.scope)) {
+    return token;
+  }
+  const local = token.slice(target.scope.length);
+  if (!NODE_PATH.test(local)) {
+    return token; // Another file's path, or not a node path at all.
+  }
+  const trail = local.split('.').map(Number);
+  const at = target.trail.length - 1;
+  if (trail.length <= at) {
+    return token; // An ancestor of the deleted node keeps its place.
+  }
+  for (let step = 0; step < at; step++) {
+    if (trail[step] !== target.trail[step]) {
+      return token; // Outside the deleted node's list.
+    }
+  }
+  const index = trail[at] ?? 0;
+  const deletedIndex = target.trail[at] ?? 0;
+  if (index <= deletedIndex) {
+    return token; // Before the deleted node, or the deleted node itself.
+  }
+  const renumbered = [...trail.slice(0, at), index - 1, ...trail.slice(at + 1)];
+  assert(
+    renumbered.every((step) => Number.isSafeInteger(step) && step >= 0),
+    'renumberedDeletePath: indexes stay natural numbers',
+  );
+  return target.scope + renumbered.join('.');
+}
+
 function splitCanvasPath(path: string | undefined): { readonly scope: string; readonly trail: readonly number[] } | undefined {
   if (path === undefined) {
     return undefined;
@@ -449,8 +493,9 @@ function countNodes<Node extends { readonly children?: readonly Node[] | undefin
   return pending.length;
 }
 
-function trailOf(input: unknown): readonly number[] | undefined {
-  if (!Array.isArray(input) || input.length > LIMITS.treeDepthMax) {
+function trailOf(input: unknown, stepsMax: number): readonly number[] | undefined {
+  assert(stepsMax <= NODE_TRAIL_STEPS_MAX, 'trailOf: no path is longer than a node path');
+  if (!Array.isArray(input) || input.length > stepsMax) {
     return undefined;
   }
   const trail: number[] = [];
@@ -468,7 +513,7 @@ function anchorOf(input: unknown): CanvasMove['anchor'] | undefined {
     return undefined;
   }
   const record: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries(input));
-  const path = trailOf(record['path']);
+  const path = trailOf(record['path'], NODE_TRAIL_STEPS_MAX);
   const placement = record['placement'];
   if (path === undefined || path.length === 0) {
     return undefined;

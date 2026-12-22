@@ -1,6 +1,8 @@
 import React from 'react';
+import { assert } from '../../../shared/core/assert';
 import { usePreviewSource } from './usePreviewSource';
 import { PreviewFrame } from './PreviewFrame';
+import { CanvasScrollbar } from './CanvasScrollbar';
 import { parsePreviewMessage } from './previewMessages';
 import { usePointerDrag } from '../../ui/usePointerDrag';
 import { panelDragPhase, subscribePanelDragPhase } from '../../ui/panelDragPhase';
@@ -46,10 +48,14 @@ function viewportHeightFor(breakpoint: ResolvedBreakpoint): number {
   return breakpoint.widthPx >= 400 ? 812 : 400;
 }
 const GAP_PX = 120;
-const PAGE_HEIGHT_PX_MAX = 30_000;
 const PAGE_HEIGHT_PX_MIN = 200;
 const ZOOM_MIN = 0.05;
 const ZOOM_MAX = 4;
+// A press that travels less than this is a click: it moves nothing, and the canvas goes on zooming to fit.
+const PAN_START_PX = 3;
+// The most one wheel event zooms by: one step of the zoom buttons. A mouse wheel's notch reports a delta of 100 or more
+// (about 2.7 times at once); a trackpad pinch's deltas stay under this, and zoom as they come.
+const WHEEL_ZOOM_DELTA_MAX = Math.log(1.25) / 0.01;
 type BreakpointKey = string;
 // Per-breakpoint lookups that fill in as frames mount and report: a frame that
 // has not reported yet has no entry. Sparse maps, not update types, so absence
@@ -155,16 +161,22 @@ function useCanvasPointer(
       return;
     }
     event.preventDefault();
-    userMovedRef.current = true;
     setPanning(true);
     const { clientX, clientY } = event;
+    let moved = false;
     startDrag(event, {
-      onMove: (next) =>
+      onMove: (next) => {
+        moved ||= Math.hypot(next.clientX - clientX, next.clientY - clientY) >= PAN_START_PX;
+        if (!moved) {
+          return;
+        }
+        userMovedRef.current = true;
         setView({
           ...start,
           x: start.x + next.clientX - clientX,
           y: start.y + next.clientY - clientY,
-        }),
+        });
+      },
       onEnd: () => setPanning(false),
     });
   };
@@ -175,7 +187,8 @@ function layoutFrames(heights: FrameHeights, breakpoints: readonly CanvasBreakpo
   return breakpoints.map((breakpoint) => {
     // The frame freezes viewport units to viewportHeight before growing. Its
     // visible height can therefore follow the full page without enlarging heroes.
-    const height = clamp(heights[breakpoint.key] ?? breakpoint.viewportHeight, PAGE_HEIGHT_PX_MIN, PAGE_HEIGHT_PX_MAX);
+    // No maximum: a frame shows its whole page, however tall.
+    const height = Math.max(PAGE_HEIGHT_PX_MIN, heights[breakpoint.key] ?? breakpoint.viewportHeight);
     const frame = { ...breakpoint, x, height };
     x += breakpoint.width + GAP_PX;
     return frame;
@@ -233,7 +246,7 @@ export function parsePageHeight(input: unknown): number | undefined {
   if (!('height' in input) || typeof input.height !== 'number' || !Number.isFinite(input.height)) {
     return undefined;
   }
-  return clamp(Math.round(input.height), PAGE_HEIGHT_PX_MIN, PAGE_HEIGHT_PX_MAX);
+  return Math.max(PAGE_HEIGHT_PX_MIN, Math.round(input.height));
 }
 
 function useFitCanvas(
@@ -333,7 +346,8 @@ function wheelView(view: ViewState | undefined, event: WheelEvent, x: number, y:
   if (!event.ctrlKey && !event.metaKey) {
     return { ...view, x: view.x - event.deltaX, y: view.y - event.deltaY };
   }
-  const scale = clamp(view.scale * Math.exp(-event.deltaY * 0.01), ZOOM_MIN, ZOOM_MAX);
+  const delta = clamp(event.deltaY, -WHEEL_ZOOM_DELTA_MAX, WHEEL_ZOOM_DELTA_MAX);
+  const scale = clamp(view.scale * Math.exp(-delta * 0.01), ZOOM_MIN, ZOOM_MAX);
   const ratio = scale / view.scale;
   return { scale, x: x - (x - view.x) * ratio, y: y - (y - view.y) * ratio };
 }
@@ -380,7 +394,7 @@ function CanvasFrames({
   return (
     <div className="canvas-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
       {frames.map((frame) => (
-        <div key={frame.key} className="canvas-frame" style={{ left: frame.x, top: 0, width: frame.width, height: frame.height }}>
+        <CanvasFrame key={frame.key} frame={frame} scale={view.scale}>
           <div className="canvas-frame-label" style={{ fontSize: 13 / view.scale, paddingBottom: 8 / view.scale }}>
             {translate('preview.canvas.frameLabel', { device: frame.label, width: frame.width })}
           </div>
@@ -401,8 +415,22 @@ function CanvasFrames({
             }}
           />
           <div className="canvas-frame-cover" />
-        </div>
+        </CanvasFrame>
       ))}
+    </div>
+  );
+}
+
+// One breakpoint's frame on the canvas, with the canvas's own scrollbar beside it (CanvasScrollbar.tsx), as every sized
+// frame has: the frame is told to hide its own bar, so the page gets the breakpoint's whole width here too. The frame
+// grows to its page's height, so the bar shows only for a page whose height follows the frame's (frameHeightLoop.ts).
+function CanvasFrame({ frame, scale, children }: { readonly frame: Frames[number]; readonly scale: number; readonly children: React.ReactNode }) {
+  const frameRef = React.useRef<HTMLDivElement>(null);
+  assert(frame.width > 0, 'CanvasFrame: a frame has a width');
+  return (
+    <div ref={frameRef} className="canvas-frame" style={{ left: frame.x, top: 0, width: frame.width, height: frame.height }}>
+      {children}
+      <CanvasScrollbar frameRef={frameRef} scale={scale} />
     </div>
   );
 }
@@ -411,16 +439,16 @@ function CanvasControls({ view, onZoom, onFit }: { readonly view: ViewState; rea
   const translate = useTranslate();
   return (
     <div className="canvas-controls" onPointerDown={(event) => event.stopPropagation()}>
-      <button title={translate('preview.canvas.zoomOut')} onClick={() => onZoom(view.scale / 1.25)}>
+      <button data-tooltip={translate('preview.canvas.zoomOut')} onClick={() => onZoom(view.scale / 1.25)}>
         −
       </button>
-      <button className="pct" title={translate('preview.canvas.zoomReset')} onClick={() => onZoom(1)}>
+      <button className="pct" data-tooltip={translate('preview.canvas.zoomReset')} onClick={() => onZoom(1)}>
         {Math.round(view.scale * 100)}%
       </button>
-      <button title={translate('preview.canvas.zoomIn')} onClick={() => onZoom(view.scale * 1.25)}>
+      <button data-tooltip={translate('preview.canvas.zoomIn')} onClick={() => onZoom(view.scale * 1.25)}>
         +
       </button>
-      <button title={translate('preview.canvas.fitAll')} onClick={onFit}>
+      <button data-tooltip={translate('preview.canvas.fitAll')} onClick={onFit}>
         {translate('preview.canvas.fit')}
       </button>
     </div>

@@ -3,6 +3,7 @@ import { ENGLISH_TRANSLATE } from '../../../../shared/properties/i18n/englishTra
 import type { Translator } from '../../../../shared/properties/i18n/messageRef';
 import { useTranslate } from '../../../lib/i18n/useTranslate';
 import { add as centralAdd } from '../../../ui/central/centralGeometry';
+import { ErrorToast } from '../../../ui/ErrorToast';
 import Popup from '../../../ui/Popup';
 // The selector well: the chips a selection is styled by, picking and adding
 // one, and filtering global selectors (EmbedEditor.tsx).
@@ -17,6 +18,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { useHoverTip } from '../components/CssPropertyTip';
 import { type SegmentedOption } from '../../../ui/SegmentedControl';
 import { CodeInline } from '../../../ui/CodeBlock';
+import { useGrowingSlice } from '../../../ui/growingSlice';
 import { selectorKey, selectorsMatch } from '../model/resolved';
 import { SpinnerIcon } from './EditorBasics';
 import { InlineStyleChip } from './InlineStyleChip';
@@ -29,7 +31,6 @@ import { PLACEMENT_END } from '../../../editor/classAttr';
 import {
   type SelectorSuggestion,
   useProjectClasses,
-  PROJECT_CLASS_LIMIT,
   SUGGESTION_KIND_LABEL_KEY,
   type ClassifiedSelector,
   classifySelector,
@@ -79,8 +80,8 @@ export function SelectorPicker({
   return (
     <>
       <div className="embed-editor_selectors">
-        {/* One grey well wraps the selector tags; clicking empty space reveals the add
-          input at its bottom (the input has no chrome of its own). A click in a gap
+        {/* One grey well wraps the selector tags; clicking empty space puts the caret in
+          the add input inline after the last chip (the input has no chrome of its own). A click in a gap
           between two chips is empty space too: the field has no caret between chips,
           because a selector is not a list the person orders (the Settings panel's
           class field is, ClassInput.tsx). */}
@@ -97,7 +98,11 @@ export function SelectorPicker({
               <span className="u-sr-only">{translate('styleModel.embed.picker.finding')}</span>
             </div>
           ) : undefined}
-          {!pending && (removal.visible.length || showInput || inline !== undefined) ? (
+          {/* The add field stays in the chip row whenever the row is drawn, focused or
+            not, so focusing and leaving it never changes the well's height: the panel
+            under the pointer stays put while a press that blurred it lands. Only while
+            the scan runs with nothing to show does the spinner stand alone. */}
+          {!pending && (removal.visible.length || showInput || inline !== undefined || !loading) ? (
             <SelectorChips
               chipsRef={removal.chipsRef}
               entries={removal.visible}
@@ -108,18 +113,17 @@ export function SelectorPicker({
               onDeselect={onDeselect}
               onRemove={removeChip}
             >
-              {showInput ? (
-                <SelectorAddField
-                  add={add}
-                  inputRef={field.inputRef}
-                  listRef={field.listRef}
-                  busy={busy}
-                  onFocus={field.onFocus}
-                  onBlur={field.onBlur}
-                  apply={field.apply}
-                  onCaretKey={field.onCaretKey}
-                />
-              ) : undefined}
+              <SelectorAddField
+                add={add}
+                inputRef={field.inputRef}
+                listRef={field.listRef}
+                busy={busy}
+                inTabOrder={showInput}
+                onFocus={field.onFocus}
+                onBlur={field.onBlur}
+                apply={field.apply}
+                onCaretKey={field.onCaretKey}
+              />
             </SelectorChips>
           ) : undefined}
         </div>
@@ -163,7 +167,6 @@ export function useHighlightInView({ listRef, highlight, showList }: { listRef: 
 
 // Who answers a ⌘Enter: the mounted selector field. One at most, the Style panel's.
 const selectorFocusListeners = new Set<() => void>();
-const SELECTOR_FOCUS_LISTENERS_MAX = 8;
 
 /** Opens the Style panel's selector field and focuses it. False when no field is mounted yet. */
 export function requestSelectorFocus(): boolean {
@@ -175,7 +178,6 @@ export function requestSelectorFocus(): boolean {
 
 function onSelectorFocusRequest(listener: () => void): () => void {
   selectorFocusListeners.add(listener);
-  assert(selectorFocusListeners.size <= SELECTOR_FOCUS_LISTENERS_MAX, 'onSelectorFocusRequest: listeners are released on unmount');
   return () => {
     selectorFocusListeners.delete(listener);
   };
@@ -220,11 +222,6 @@ export interface ChipRemovalOutcome {
   readonly onRefused?: () => void;
 }
 
-// Chips taken off but not yet gone from the list the panel is given: the list
-// follows the source and the canvas, which answer after the write. Bounded: one
-// entry per Delete still in flight, and a person does not queue more than this.
-const HIDDEN_CHIPS_MAX = 64;
-
 // What Delete on a chip does around the removal: the chip goes at once (and comes
 // back if the host refuses), the neighbouring chip takes the focus and, when the
 // removed chip was the edit target, the selection, so the next Delete keeps going;
@@ -263,10 +260,8 @@ export function useChipRemoval({
       { activeSelector, onDeselect },
       {
         onRequested: () => {
-          setHidden((current) => {
-            assert(current.size < HIDDEN_CHIPS_MAX, 'useChipRemoval: hidden chips are released as the list catches up');
-            return new Set([...current, key]);
-          });
+          // Held until the list the panel is given, which follows the source and the canvas, drops it.
+          setHidden((current) => new Set([...current, key]));
         },
         onRefused: () => {
           setHidden((current) => new Set([...current].filter((hiddenKey) => hiddenKey !== key)));
@@ -340,16 +335,16 @@ export function useAddSelectorField({
     return watch.dispose;
   }, []);
 
-  // The add input stays hidden until you click into the well (like Webflow's Style
-  // selector) — including while selectors are still loading, so the empty box shows
-  // as just the black well (with its min-height) rather than an add-selector field.
+  // Whether the well has been opened (clicked into, or ⌘Enter). The input is drawn
+  // either way, with no chrome and its placeholder hidden until focused, so the well
+  // looks the same and holds the same height; this only puts it in the tab order.
   const showInput = inputOpen;
   const filtered = useSelectorSuggestions({ selectors, suggestions, draft });
   const typed = typedDraft(draft, selectedElementTag());
   const list = selectorRows({ typed, filtered, selectors });
   const highlight = classRowStep(moved, list);
   const refusal = refused === draft.trim();
-  const showList = open && (list.rows.length > 0 || refusal);
+  const showList = open && list.rows.length > 0;
 
   // Keep the highlighted row visible while arrowing through a long list.
   useHighlightInView({ listRef, highlight, showList });
@@ -384,8 +379,9 @@ export function useAddSelectorField({
     if (!wellMouseDown(event, { busy, inputRef }, restoreRef)) {
       return;
     }
-    if (showInput) {
-      inputRef.current?.focus();
+    const input = inputRef.current;
+    if (input) {
+      input.focus();
     } else {
       wantFocus.current = true;
       setInputOpen(true);
@@ -405,6 +401,7 @@ export function useAddSelectorField({
   };
   const onFocus = () => {
     pressWatch.current?.cancel();
+    setInputOpen(true);
     restoreRef.current = activeSelector || undefined;
     onDeselect();
     setOpen(true);
@@ -413,8 +410,9 @@ export function useAddSelectorField({
     setOpen(false);
     setDraft('');
     setHighlight(-1);
-    // Taking the input's row away moves the panel under the pointer, so it waits
-    // for the click that caused this blur to land on what was pressed.
+    // The field keeps its place in the chip row, so this moves nothing; it still
+    // waits for the click that caused this blur, as any change to the panel under
+    // the pointer must (createPressWatch, which also hands a missed click on).
     pressWatch.current?.whenPressEnds(() => setInputOpen(false));
     if (restoreRef.current) {
       onSelect(restoreRef.current);
@@ -624,11 +622,10 @@ export function rankedSuggestions(inputs: {
     return !taken.has(selector) && !chipKeys.has(selectorKey(selector));
   });
   const extra = needle
-    ? rankFuzzy(needle, candidates, { limit: PROJECT_CLASS_LIMIT }, (name) => name).map(({ item, hit }) =>
+    ? rankFuzzy(needle, candidates, { limit: candidates.length }, (name) => name).map(({ item, hit }) =>
         withHits({ selector: `.${item}`, kind: 'class' }, hit.indexes),
       )
-    : candidates.slice(0, PROJECT_CLASS_LIMIT).map((name) => withHits({ selector: `.${name}`, kind: 'class' }, []));
-  assert(extra.length <= PROJECT_CLASS_LIMIT, 'rankedSuggestions: project classes are capped');
+    : candidates.map((name) => withHits({ selector: `.${name}`, kind: 'class' }, []));
   return [...own, ...extra];
 }
 
@@ -643,8 +640,9 @@ function withHits(suggestion: SelectorSuggestion, indexes: readonly number[]): R
   return { ...suggestion, hits: indexes.map((index) => index + offset) };
 }
 
-// The chips, with the add field (children) after the last one, on a row of its
-// own. It never stands between two chips: see SelectorPicker.
+// The chips, with the add field (children) inline after the last one, wrapping to a
+// row of its own only when the last row has no room left. It never stands between
+// two chips: see SelectorPicker.
 export function SelectorChips({
   chipsRef,
   entries,
@@ -767,7 +765,7 @@ function SelectorChip({
           }
           onRemove?.(entry);
         }}
-        title={truncated ? undefined : chipTitle(label, entry, state, translate)}
+        data-tooltip={truncated ? undefined : chipTitle(label, entry, state, translate)}
       >
         {/* The chip cuts from the start, so chips sharing a long prefix differ where
             they can be read. The whole selector stays here as text; embedEditor.css says how. */}
@@ -860,6 +858,7 @@ export function SelectorAddField({
   inputRef,
   listRef,
   busy,
+  inTabOrder,
   onFocus,
   onBlur,
   apply,
@@ -869,6 +868,8 @@ export function SelectorAddField({
   inputRef: React.RefObject<HTMLInputElement>;
   listRef: React.RefObject<HTMLDivElement>;
   busy: boolean;
+  /** False until the well is opened: Tab passed over the field when it was not drawn yet, and still does. */
+  inTabOrder: boolean;
   onFocus: () => void;
   onBlur: () => void;
   apply: (text: string) => void;
@@ -885,17 +886,19 @@ export function SelectorAddField({
         placeholder={translate('styleModel.embed.picker.addPlaceholder', { example: '.card:hover' })}
         spellCheck={false}
         disabled={busy}
+        tabIndex={inTabOrder ? 0 : -1}
         role="combobox"
         aria-expanded={showList}
         aria-autocomplete="list"
+        aria-invalid={add.refusal || undefined}
         // Focusing the add field clears the active pick — you're composing a new
         // selector, so the panel drops back to showing all winners read-only. Stash
         // the previously-active selector to restore if you leave without adding one.
         onFocus={onFocus}
         // On blur the half-typed selector is abandoned: clicking away from it is
         // not a way of adding one (Enter and the suggestion list are), and text
-        // left sitting in a collapsed-looking field reads as applied. Clear it,
-        // collapse the input, and re-select whatever was active before focus.
+        // left sitting in a field without its caret reads as applied. Clear it and
+        // re-select whatever was active before focus.
         onBlur={onBlur}
         onChange={(event) => {
           add.setDraft(event.target.value);
@@ -912,6 +915,8 @@ export function SelectorAddField({
         }}
         aria-label={translate('styleModel.embed.picker.addLabel')}
       />
+      {/* A name that cannot be a class: the field takes the error look and the reason is one toast, never a row in the list. */}
+      <ErrorToast message={add.refusal ? translate('styleModel.embed.picker.classRefusal') : undefined} />
       {showList ? <SelectorSuggestions add={add} listRef={listRef} apply={apply} /> : undefined}
     </div>
   );
@@ -983,7 +988,7 @@ export function SelectorFilterToggles({ view, pending = false }: { view: Selecto
   const { globals, inherited } = view;
   return (
     <>
-      <label className="embed-editor_check embed-editor_selector-filter" title={translate('styleModel.embed.picker.hideGlobalsTip')}>
+      <label className="embed-editor_check embed-editor_selector-filter" data-tooltip={translate('styleModel.embed.picker.hideGlobalsTip')}>
         <input type="checkbox" checked={view.filters.hideGlobals} onChange={(event) => view.setHideGlobals(event.target.checked)} />
         {pending ? (
           <PendingCount label={translate('styleModel.embed.picker.hideGlobalsPending')} />
@@ -991,7 +996,7 @@ export function SelectorFilterToggles({ view, pending = false }: { view: Selecto
           <span>{translate('styleModel.embed.picker.hideGlobals', { count: globals.length })}</span>
         )}
       </label>
-      <label className="embed-editor_check embed-editor_selector-filter" title={translate('styleModel.embed.picker.hideInheritedTip')}>
+      <label className="embed-editor_check embed-editor_selector-filter" data-tooltip={translate('styleModel.embed.picker.hideInheritedTip')}>
         <input type="checkbox" checked={view.filters.hideInherited} onChange={(event) => view.setHideInherited(event.target.checked)} />
         {pending ? (
           <PendingCount label={translate('styleModel.embed.picker.hideInheritedPending')} />
@@ -1091,7 +1096,14 @@ function SelectorSuggestions({
   readonly apply: (text: string) => void;
 }) {
   const translate = useTranslate();
-  const { list, highlight, setHighlight, refusal } = add;
+  const { list, highlight, setHighlight } = add;
+  // A project holds any number of classes, so the rows are drawn a batch at a time as the list is scrolled.
+  // The arrows walk the whole list; the highlighted row is drawn in the same render that highlights it.
+  const slice = useGrowingSlice(add.draft, list.rows.length, SUGGESTIONS_BATCH);
+  const { rootRef, reveal } = slice;
+  const shown = Math.min(list.rows.length, Math.max(slice.shown, highlight + 1));
+  useEffect(() => rootRef(listRef.current), [rootRef, listRef]);
+  useEffect(() => reveal(shown), [reveal, shown]);
   return (
     <Popup
       mode="popover"
@@ -1102,7 +1114,7 @@ function SelectorSuggestions({
       role="listbox"
       label={translate('styleModel.embed.picker.suggestions')}
     >
-      {list.rows.map((row, i) => (
+      {list.rows.slice(0, shown).map((row, i) => (
         <button
           key={row.kind === 'create' ? `create:${row.name}` : `${row.item.kind}:${row.item.selector}`}
           type="button"
@@ -1117,15 +1129,13 @@ function SelectorSuggestions({
           <SelectorRowLabel row={row} />
         </button>
       ))}
-      {/* Last, so a row's place among the children stays its index in the list. */}
-      {refusal ? (
-        <div className="embed-editor_suggest-note" role="status">
-          {translate('styleModel.embed.picker.classRefusal')}
-        </div>
-      ) : undefined}
+      {shown < list.rows.length ? <div ref={slice.sentinelRef} aria-hidden="true" /> : undefined}
     </Popup>
   );
 }
+
+// Suggestion rows drawn at a time.
+const SUGGESTIONS_BATCH = 100;
 
 // A suggestion row is the exact selector it shows; a create row is the class it names.
 function selectorRowText(row: ClassRow<RankedSuggestion>): string {

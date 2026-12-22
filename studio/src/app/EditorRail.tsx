@@ -1,4 +1,5 @@
 import type { MessageKey } from '../../vendor/stacki/src/lib/i18n/localeContext';
+import { railActionOf, shortcutOf } from '../../vendor/stacki/src/app/railShortcuts';
 import { useTranslate } from '../../vendor/stacki/src/lib/i18n/useTranslate';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { canStudioPanel } from '../features/roles/roleStore';
@@ -6,6 +7,8 @@ import { useStudioRole } from '../features/roles/useEditorRole';
 import type { AppSummary } from '../../vendor/stacki/shared/properties/apps';
 import { FEATURE_ICONS } from '../../vendor/stacki/src/app/featureIcons';
 import { AppsRailBadge } from '../../vendor/stacki/src/features/apps/appUpdates';
+import { CommitReminderRailDot, CommitReminderRailTip } from '../../vendor/stacki/src/features/git/GitChipView';
+import { useStudioGit } from '../features/history/GitPanel';
 import { AppTile } from '../../vendor/stacki/src/features/apps/AppTile';
 import { RailAppFace, openPinnedApp, railAppId, usePinnedRailApps, useShownPinnedApp } from '../../vendor/stacki/src/app/railApps';
 import { RailMore, type RailMoreItem } from '../../vendor/stacki/src/app/RailMore';
@@ -17,16 +20,16 @@ import { useRailOverflow, type RailOverflowItem } from '../../vendor/stacki/src/
 // short window has no room for moves into a More menu (railOverflow.ts); the AI
 // button stays anchored at the foot.
 const panels = [
-  { id: 'pages', labelKey: 'rail.pages', shortcut: 'P', Icon: FEATURE_ICONS['panel:pages'] },
-  { id: 'navigator', labelKey: 'rail.navigator', shortcut: 'Z', Icon: FEATURE_ICONS['panel:navigator'] },
-  { id: 'properties', labelKey: 'rail.properties', shortcut: 'K', Icon: FEATURE_ICONS['panel:properties'] },
-  { id: 'components', labelKey: 'rail.components', shortcut: '⇧A', Icon: FEATURE_ICONS['panel:components'] },
-  { id: 'assets', labelKey: 'rail.assets', shortcut: 'J', Icon: FEATURE_ICONS['panel:assets'] },
-  { id: 'collections', labelKey: 'rail.collections', shortcut: '⌥C', Icon: FEATURE_ICONS['panel:cms'] },
-  { id: 'variables', labelKey: 'rail.variables', shortcut: '⌥V', Icon: FEATURE_ICONS['panel:variables'] },
-  { id: 'code', labelKey: 'rail.code', shortcut: 'C', Icon: FEATURE_ICONS['panel:code'] },
-  { id: 'history', labelKey: 'rail.history', shortcut: '⌥H', Icon: FEATURE_ICONS['panel:history'] },
-  { id: 'apps', labelKey: 'rail.apps', shortcut: 'E', Icon: FEATURE_ICONS['panel:apps'] },
+  { id: 'pages', labelKey: 'rail.pages', shortcut: shortcutOf('pages'), Icon: FEATURE_ICONS['panel:pages'] },
+  { id: 'navigator', labelKey: 'rail.navigator', shortcut: shortcutOf('navigator'), Icon: FEATURE_ICONS['panel:navigator'] },
+  { id: 'properties', labelKey: 'rail.properties', shortcut: shortcutOf('properties'), Icon: FEATURE_ICONS['panel:properties'] },
+  { id: 'components', labelKey: 'rail.components', shortcut: shortcutOf('components'), Icon: FEATURE_ICONS['panel:components'] },
+  { id: 'assets', labelKey: 'rail.assets', shortcut: shortcutOf('assets'), Icon: FEATURE_ICONS['panel:assets'] },
+  { id: 'collections', labelKey: 'rail.collections', shortcut: shortcutOf('cms'), Icon: FEATURE_ICONS['panel:cms'] },
+  { id: 'variables', labelKey: 'rail.variables', shortcut: shortcutOf('variables'), Icon: FEATURE_ICONS['panel:variables'] },
+  { id: 'code', labelKey: 'rail.code', shortcut: shortcutOf('code'), Icon: FEATURE_ICONS['panel:code'] },
+  { id: 'history', labelKey: 'rail.history', shortcut: shortcutOf('history'), Icon: FEATURE_ICONS['panel:history'] },
+  { id: 'apps', labelKey: 'rail.apps', shortcut: shortcutOf('apps'), Icon: FEATURE_ICONS['panel:apps'] },
 ] as const satisfies readonly { readonly id: string; readonly labelKey: MessageKey; readonly shortcut: string; readonly Icon: unknown }[];
 // Upstream's Settings panel (Secrets and MCP notices, Stacki's own Roles) is not shown in this fork: emdash-stacki's
 // roles come from EmDash, and the other views only point at Desktop. Only its id stays, in the panel type.
@@ -43,7 +46,8 @@ interface Props {
 export function EditorRail({ panel, toggle, componentOpen, projectPath }: Props) {
   const translate = useTranslate();
   const role = useStudioRole();
-  const [tip, setTip] = useState<{ label: string; left: number; top: number }>();
+  const git = useStudioGit();
+  const [tip, setTip] = useState<{ id: string; label: string; left: number; top: number }>();
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const railRef = useRef<HTMLElement>(null);
   const hide = () => {
@@ -54,10 +58,10 @@ export function EditorRail({ panel, toggle, componentOpen, projectPath }: Props)
     hide();
     toggle(panel === next ? undefined : next);
   };
-  const showSoon = (label: string) => (event: MouseEvent<HTMLButtonElement>) => {
+  const showSoon = (id: string, label: string) => (event: MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setTip({ label, left: rect.right + 10, top: rect.top + rect.height / 2 }), 500);
+    timer.current = setTimeout(() => setTip({ id, label, left: rect.right + 10, top: rect.top + rect.height / 2 }), 500);
   };
   useEffect(() => () => clearTimeout(timer.current), []);
   useRailKeys({ panel, toggle, componentOpen });
@@ -112,13 +116,16 @@ export function EditorRail({ panel, toggle, componentOpen, projectPath }: Props)
           aria-label={translate(labelKey)}
           aria-pressed={activeId === id}
           className={`rail-btn ${activeId === id ? 'on' : ''}`}
-          onMouseEnter={showSoon(translate('rail.withShortcut', { label: translate(labelKey), shortcut }))}
+          onMouseEnter={showSoon(id, translate('rail.withShortcut', { label: translate(labelKey), shortcut }))}
           onMouseLeave={hide}
           onBlur={hide}
           onClick={() => select(id)}
         >
           <Icon size={20} />
           {id === 'apps' && <AppsRailBadge admin={role.isAdmin} />}
+          {/* Grey from the first uncommitted change, colored once the reminder is due, as on Desktop; the open Git panel
+              shows its Changes list and the reminder's line instead. */}
+          {id === 'history' && activeId !== id && <CommitReminderRailDot reminder={git?.reminder} />}
         </button>
       ))}
       {visiblePanels.length > 0 && visibleApps.length > 0 && <div className="rail-separator" role="separator" />}
@@ -130,7 +137,7 @@ export function EditorRail({ panel, toggle, componentOpen, projectPath }: Props)
             aria-label={app.manifest.name}
             aria-pressed={activeId === id}
             className={`rail-btn rail-app ${activeId === id ? 'on' : ''}`}
-            onMouseEnter={showSoon(app.manifest.name)}
+            onMouseEnter={showSoon(id, app.manifest.name)}
             onMouseLeave={hide}
             onBlur={hide}
             onClick={() => selectApp(app)}
@@ -143,7 +150,8 @@ export function EditorRail({ panel, toggle, componentOpen, projectPath }: Props)
       <div className="rail-spacer" />
       {tip && (
         <div role="tooltip" className="rail-tooltip" style={{ left: tip.left, top: tip.top }}>
-          {tip.label}
+          {/* The Git tab's tip adds what its dot's grey or color means, as Desktop's rail does. */}
+          <CommitReminderRailTip label={tip.label} reminder={tip.id === 'history' ? git?.reminder : undefined} />
         </div>
       )}
     </nav>
@@ -163,42 +171,13 @@ function useRailKeys({ panel, toggle, componentOpen }: Props) {
       ) {
         return;
       }
-      let next: Panel | undefined;
-      if (event.altKey && !event.shiftKey) {
-        if (event.code === 'KeyC') {
-          next = 'collections';
-        }
-        if (event.code === 'KeyH') {
-          next = 'history';
-        }
-        if (event.code === 'KeyV') {
-          next = 'variables';
-        }
-      } else if (!event.altKey) {
-        const value = event.key.toLowerCase();
-        if (event.shiftKey && value === 'a') {
-          next = 'components';
-        }
-        if (!event.shiftKey) {
-          if (value === 'k' && componentOpen) {
-            next = 'properties';
-          }
-          if (value === 'p') {
-            next = 'pages';
-          }
-          if (value === 'z') {
-            next = 'navigator';
-          }
-          if (value === 'j') {
-            next = 'assets';
-          }
-          if (value === 'c') {
-            next = 'code';
-          }
-          if (value === 'e') {
-            next = 'apps';
-          }
-        }
+      const action = railActionOf(event)?.action;
+      // Studio's rail has some of Desktop's panels; the CMS is its `collections`. Properties has a key only while a component is open.
+      // The fork shows neither Settings nor AI, so their keys open nothing.
+      const id = action === 'cms' ? 'collections' : action;
+      let next: Panel | undefined = panels.find((item) => item.id === id)?.id;
+      if (next === 'properties' && !componentOpen) {
+        next = undefined;
       }
       if (next && canStudioPanel(role, next)) {
         event.preventDefault();

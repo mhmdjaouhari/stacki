@@ -10,6 +10,8 @@ export const messages = {
   'dialog.open.cmsFile.title': 'Choisissez un fichier',
   'dialog.open.cmsImage.filter': 'Images', // same
   'dialog.open.cmsImage.title': 'Choisissez une image',
+  'dialog.open.fonts.filter': 'Polices',
+  'dialog.open.fonts.title': 'Choisissez des fichiers de police',
   'dialog.open.mediaUpload.title': 'Téléverser des médias',
   'dialog.open.project.title': 'Ouvrir un projet Astro',
   'dialog.open.projectFile.title': 'Choisissez un fichier de ce projet',
@@ -41,6 +43,7 @@ export const messages = {
   'dialog.update.ready.heading': 'Stacki {version} est prêt',
   'dialog.update.ready.later': 'Plus tard',
   'dialog.update.ready.restartNow': 'Redémarrer maintenant',
+  'dialog.update.upToDate.title': 'Vous êtes à jour',
   'dialog.usage.continue': 'Continuer',
   'dialog.usage.detail':
     'Stacki envoie un seul comptage les jours où vous ouvrez un projet. Il n’envoie ni nom de projet, ni contenu de fichier, ni identifiant d’appareil, ni historique d’activité. Les totaux quotidiens sont conservés sur Cloudflare jusqu’à 366 jours ; son réseau voit l’adresse IP de la connexion, mais la base de données d’usage ne l’enregistre pas. Vous pouvez le désactiver à tout moment dans Fichier → Réglages.',

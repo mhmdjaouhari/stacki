@@ -10,12 +10,16 @@ export const messages = {
   'shell.apps.tooLargeToUndo': '{label}: zu groß zum Rückgängigmachen',
   'shell.canvas.copyDetails': 'Details kopieren',
   'shell.canvas.errorShown': 'Die Seite kann nicht angezeigt werden: {message}',
+  'shell.canvas.openFailedFile': 'Datei öffnen',
   'shell.canvas.otherPage':
     'Der Canvas zeigt {file} gerade nicht. Möglicherweise zeigt er einen Fehler, eine Weiterleitung oder eine andere Seite, daher wählen Klicks die Seite statt ihrer Elemente aus.',
   'shell.canvas.outOfStep':
     'Der Canvas hat deine Dateien nicht rechtzeitig eingeholt, daher hat dieser Klick nichts ausgewählt. Lade den Canvas neu, um ihn wieder abzugleichen.',
   'shell.canvas.recovered': 'Behoben: Die Seite ist wieder da',
   'shell.canvas.reload': 'Canvas neu laden',
+  'shell.canvas.sectionFailed': '{name} konnte nicht gerendert werden und erscheint als Platzhalter. Der Rest der Seite funktioniert weiter. Fehler: {message}',
+  'shell.canvas.sectionsFailed':
+    'Abschnitte, die nicht gerendert werden konnten: {count}. Sie erscheinen als Platzhalter, der Rest der Seite funktioniert weiter. Erster Fehler, in {name}: {message}',
   'shell.canvas.tooLarge':
     'Diese Seite ist größer, als der Canvas ihren Dateien zuordnen kann, daher können Klicks nichts auswählen. Wähle Elemente stattdessen im Navigator aus.',
   'shell.canvas.unmarked':
@@ -145,12 +149,12 @@ export const messages = {
   'shell.publish.commitMessage': 'Commit-Nachricht',
   'shell.publish.commitPlaceholder': 'Beschreibe deine Änderungen',
   'shell.publish.commitTitle': 'Änderungen committen',
-  'shell.publish.preparing': 'Veröffentlichung wird vorbereitet …',
   'shell.refusal.classAdd': 'Stacki konnte die Klasse „{name}“ nicht hinzufügen. Prüfe den Klassennamen und versuche es erneut.',
   'shell.refusal.elementGone': 'Das Element ist nicht mehr vorhanden',
   'shell.refusal.noElement': 'Es ist kein Element ausgewählt',
   'shell.refusal.notQueued': 'Die Änderung konnte nicht eingereiht werden',
   'shell.refusal.plainText': 'Reiner Text hat kein Tag, das eine Klasse aufnehmen kann. Klicke mit der rechten Maustaste und nutze zuerst „Umwandeln in“.',
+  'shell.codeWindow.closingTag': 'Entferne {tag}, um zu speichern. Es beendet den Block zu früh, daher werden deine Änderungen erst danach gespeichert.',
   'shell.rejection.anchorAmbiguous': 'Die Datei hat sich geändert und mehrere Elemente passen jetzt zu dem bearbeiteten.',
   'shell.rejection.anchorMoved': 'Das bearbeitete Element befindet sich nicht mehr an seiner Stelle.',
   'shell.rejection.couldntApply': 'Stacki konnte diese Änderung nicht anwenden. {reason}',

@@ -35,9 +35,11 @@ export const messages = {
   'componentProps.default.writeExpression': 'Standardausdruck schreiben',
   'componentProps.defaults.badCode': 'Der Standard für {value} ist kein gültiger Code.', // review
   'componentProps.defaults.computed': 'Berechnet', // review
-  'componentProps.defaults.conditional': 'Nach Bedingungen festlegen', // review
   'componentProps.defaults.discard': 'Änderungen verwerfen',
   'componentProps.defaults.entryRead': 'Der Code liest {value} direkt aus {name}. Ändere es im Quellcode.', // review
+  'componentProps.defaults.insertedWithoutAsset':
+    'Ohne {file} eingefügt, weil die Datei nicht mehr im Projekt ist. Lege die Standardwerte dieser Komponente neu fest.',
+  'componentProps.defaults.missingAsset': 'Eine Standarddatei fehlt: {file}. Beim Speichern wird sie aus diesen Standardwerten entfernt.',
   'componentProps.defaults.missingTable': '{name} hat keine Standards pro Option zum Bearbeiten.', // review
   'componentProps.defaults.perOption': 'Beginne jede Gruppe mit {controller} und einer Option.', // review
   'componentProps.defaults.return': 'Zurück zu den Standardwerten',
@@ -45,6 +47,10 @@ export const messages = {
   'componentProps.defaults.saved': 'Standardwerte in diesem Projekt gespeichert.',
   'componentProps.defaults.tableReset':
     'Die Komponente berechnet diesen Standard aus ihrer eigenen Tabelle: Ändere den Standard jeder Option in den Bedingungen oder die Tabelle im Quelltext.', // review
+  'componentProps.defaults.unsupportedChild':
+    '{child} kann nicht Teil der Standardwerte sein. Entferne es und speichere erneut, oder verwirf deine Änderungen.',
+  'componentProps.defaults.unsupportedValue':
+    '„{prop}“ an {tag} kann kein Standardwert sein, weil es Code der Seite liest. Wähle einen festen Wert, eine Liste oder eine Datei, oder verwirf deine Änderungen.',
   'componentProps.dialog.close': 'Eigenschaftseinstellungen schließen',
   'componentProps.dialog.loading': 'Eigenschaft wird geladen …',
   'componentProps.dialog.title': 'Eigenschaftseinstellungen',
@@ -103,8 +109,6 @@ export const messages = {
   'componentProps.problem.minAboveMax': 'Das Minimum liegt über dem Maximum.',
   'componentProps.problem.nameShape': 'Verwende einen Namen wie title, imageUrl oder isVisible.',
   'componentProps.problem.typeMissing': 'Gib der Eigenschaft einen Typ.',
-  'componentProps.reorder.hint': 'Zum Neuordnen ziehen (oder Pfeiltasten verwenden)',
-  'componentProps.reorder.label': '{name} neu anordnen',
   'componentProps.settings.auto': 'Auto', // same
   'componentProps.settings.decimals': 'Dezimalstellen',
   'componentProps.settings.decimalsHint': 'Wie viele Dezimalstellen die Zahl behält: 0 ist eine ganze Zahl, höchstens {max}.',

@@ -2,11 +2,12 @@
 // how it closes, and keeping the panel still while it is open
 // (VariableConnect.tsx).
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MutableRefObject } from 'react';
 import { SkeletonRows } from '../../ui/Skeleton';
 import { SearchIcon } from '../../ui/Icons';
-import { arrangeNames, shortLabel } from '../../../shared/properties/variableGroups';
+import { arrangeNames, shortLabel, type NameBlock } from '../../../shared/properties/variableGroups';
+import { panelBlockKey } from './model/panelVariableList';
 import Menu, { useMenuTrigger } from '../../ui/Menu';
 import { centralIcon } from '../../ui/central/CentralIcon';
 import { settings as centralSettings, eyeOff as centralEyeOff } from '../../ui/central/centralGeometry';
@@ -23,6 +24,8 @@ import { functionSlotAt, ruleAccepts } from '../../../shared/properties/function
 import { useResolvedColor } from './model/computedColor';
 import { getHost } from './model/host';
 import { hasCanvas, queryCanvas } from '../../editor/canvasQuery';
+import type { CanvasAnswer } from '../../editor/canvasReply';
+import { useGrowingSlice } from '../../ui/growingSlice';
 import { assert } from '../../../shared/core/assert';
 import { PICKER_RESTORE_EVENT } from './CustomValueEditor';
 import { resolveVariableValue, valuePredicateFor } from '../../../shared/properties/propertyValueAccepts';
@@ -73,9 +76,11 @@ export function VariablePicker({
   selectedBinding,
   slot,
   typing,
+  panel,
   onPreview,
   previewEpoch = ZERO_EPOCH,
   onPreviewEnd,
+  previewWhileTyping,
   onPick,
   onClose,
   within,
@@ -104,6 +109,13 @@ export function VariablePicker({
    */
   typing?: { readonly query: string; readonly navigationRef: MutableRefObject<PickerNavigation | undefined> };
   /**
+   * Set where a custom property's value is written (`--x: |`): `vars` is the Variables panel's own
+   * list (panelVariableList.ts), drawn in its order and in exactly these blocks, with nothing left out
+   * by type or by what reaches an element, and the names hidden in the panel left out without
+   * exception.
+   */
+  panel?: { readonly blocks: ReadonlyMap<string, readonly NameBlock[]> };
+  /**
    * The arrows moved the mark in the chooser's own search box: show this
    * variable in the value for now. Enter or a click makes it so; closing any
    * other way is the caller's cue to put the original back.
@@ -113,6 +125,12 @@ export function VariablePicker({
   previewEpoch?: () => number;
   /** Hovering ended without a pick (the pointer left the list, the window lost focus): put the value back. */
   onPreviewEnd?: (timing: PreviewEndTiming) => void;
+  /**
+   * Set where the previews are the canvas's alone and never touch what is being typed (a code window's
+   * chooser, whose text is the editor's own): hovering a row and the arrows preview even while `typing`.
+   * The Style panel's fields show a preview in the field itself, which typing would fight, so they leave it out.
+   */
+  previewWhileTyping?: 'canvas';
   onPick: (binding: string) => void;
   onClose: () => void;
 }) {
@@ -124,7 +142,7 @@ export function VariablePicker({
   // Held here rather than in the list, which unmounts while a search matches
   // nothing: what was collapsed outlives that.
   const [collapsed, toggleCollapse] = useCollapsedSet();
-  const listRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLElement | undefined>(undefined);
   const style = usePickerPosition(ref, anchor, trigger);
   usePickerFocus(searchRef);
   const query = search.trim().toLowerCase();
@@ -132,15 +150,23 @@ export function VariablePicker({
   // here do not hold (a local custom property of the element or its component) gets a row of its
   // own, first, labelled as this element's, with the value the page computes for it.
   const localLabel = translate('style.variablePicker.localScope');
-  const withApplied = useMemo(() => withAppliedVariable(vars, selectedBinding, localLabel), [vars, selectedBinding, localLabel]);
+  const withApplied = useMemo(
+    () => (panel === undefined ? withAppliedVariable(vars, selectedBinding, localLabel) : vars),
+    [vars, selectedBinding, localLabel, panel],
+  );
   const answer = useDefinedVariables(withApplied);
   // What the page says is declared in scope of the element (its own rules and its parents'), beyond what the
   // stylesheets read here hold: a component's own `--_mw`, grouped under the selector that declares it.
-  const listed = useMemo(() => withScopedVariables(withApplied, answer, localLabel), [withApplied, answer, localLabel]);
+  const listed = useMemo(
+    () => (panel === undefined ? withScopedVariables(withApplied, answer, localLabel) : withApplied),
+    [withApplied, answer, localLabel, panel],
+  );
   const scopeDepth = useMemo(() => scopeDepths(answer), [answer]);
   const defined = answer?.names;
   const winning = answer?.winning;
-  const [grouped, setGrouped] = useGrouped();
+  const [groupedChoice, setGrouped] = useGrouped();
+  // The panel's listing is the panel's blocks, always.
+  const grouped = panel === undefined ? groupedChoice : true;
   // Session only: opening the picker always starts on the filtered list.
   const [showAll, setShowAll] = useState(false);
   const optionsMenu = useMenuTrigger();
@@ -148,7 +174,9 @@ export function VariablePicker({
   // left out of the list, except the variable applied to this property, and "show all" brings them back
   // dimmed. The set is cached and live, so a toggle in the panel changes an open list.
   const { hidden } = useHiddenVariables(getHost().projectPath);
-  const appliedName = selectedBinding === undefined ? undefined : customPropertyOf(selectedBinding);
+  // A hidden variable stays listed where it is applied, except in the panel's listing, which follows
+  // the panel's choice strictly.
+  const appliedName = selectedBinding === undefined || panel !== undefined ? undefined : customPropertyOf(selectedBinding);
   const suggested = useMemo(
     () =>
       new Set(
@@ -162,7 +190,7 @@ export function VariablePicker({
   );
   const suggestible = (variable: ProjectVariable): boolean => showAll || suggested.has(customPropertyOf(variable.binding) ?? '');
   const visibleHere = (variable: ProjectVariable): boolean =>
-    sameVariable(variable.binding, selectedBinding) || defined === undefined || defined.has(customPropertyOf(variable.binding) ?? '');
+    panel !== undefined || sameVariable(variable.binding, selectedBinding) || defined === undefined || defined.has(customPropertyOf(variable.binding) ?? '');
   // Each row shows the variable's value as WRITTEN for the selected element: the declaration that wins
   // for it (the page traces the property up the element's parents), never a computed value. The computed
   // value serves the swatch, the kind and the validity filter, and the tooltip's "Computes to" line.
@@ -184,7 +212,7 @@ export function VariablePicker({
     // No traced declaration: the row's own source text (a local row carries its declaration's text, or none).
     return variable;
   };
-  const context = { computed: defined, selectedBinding, slot, scopeDepth };
+  const context = { computed: defined, selectedBinding, slot, scopeDepth, order: panel === undefined ? ('name' as const) : ('given' as const) };
   // What the picker offers, before any search: the variables valid for the property at the slot, or
   // with "show all" every one the element can see. Group structure is judged on this list, so a
   // search narrows rows without dissolving a group.
@@ -208,13 +236,40 @@ export function VariablePicker({
   }, [showAll, listed, prop, defined, selectedBinding, slot, suggested]);
   // With a search the rows are ranked (variableSearch.ts), best match first, and the list below keeps that order.
   const filtered = query === '' ? offered : rankVariables(offered, query);
-  const drawn = useMemo(() => drawingOrder(filtered, listed, offered, { grouped, query }), [filtered, listed, offered, grouped, query]);
-  const { activeBinding, navigation } = usePickerNavigation(ref, drawn, { typing, search }, onPreview, previewEpoch, onPick);
+  const panelBlocks = panel?.blocks;
+  const drawn = useMemo(
+    () => drawingOrder(filtered, listed, offered, { grouped, query, panelBlocks }),
+    [filtered, listed, offered, grouped, query, panelBlocks],
+  );
+  // The rows the keyboard and the eye can reach, in drawing order: a collapsed collection's are not among them.
+  const reachable = useMemo(() => (query === '' ? drawn.filter((variable) => !collapsed.has(variable.collection)) : drawn), [drawn, collapsed, query]);
+  // A project holds any number of variables, so the rows are drawn a batch at a time as the list is scrolled.
+  // Search and the keyboard work on the whole list; `reveal` draws up to a row before it is needed.
+  const slice = useGrowingSlice(`${String(grouped)}\n${String(showAll)}\n${query}`, reachable.length, ROWS_BATCH);
+  const { reveal } = slice;
+  const appliedAt = search === '' && selectedBinding !== undefined ? reachable.findIndex((variable) => sameVariable(variable.binding, selectedBinding)) : -1;
+  useLayoutEffect(() => {
+    if (appliedAt >= 0) {
+      reveal(appliedAt + 1);
+    }
+  }, [appliedAt, reveal]);
+  const shownRows = slice.more ? new Set(reachable.slice(0, slice.shown).map((variable) => variable.binding)) : undefined;
+  const { rootRef } = slice;
+  const setList = useCallback(
+    (element: Parameters<typeof rootRef>[0]) => {
+      listRef.current = element ?? undefined;
+      rootRef(element);
+    },
+    [rootRef],
+  );
+  // While typing, the previews are the canvas's alone, or none (see `previewWhileTyping`).
+  const previews = previewsOf({ typing: typing !== undefined, previewWhileTyping }, onPreview);
+  const { activeBinding, navigation } = usePickerNavigation(ref, reachable, { typing, search, selectedBinding, reveal }, previews, previewEpoch, onPick);
   // With its own search box the arrows move the purple mark itself, from the
   // applied variable to the one being previewed. Following typing, the mark
   // stays on the applied variable and the keyboard row is tinted instead.
   const markedBinding = typing === undefined ? (activeBinding ?? selectedBinding) : selectedBinding;
-  const hover = useHoverPreview({ onPreview: typing === undefined ? onPreview : undefined, previewEpoch, onPreviewEnd });
+  const hover = useHoverPreview({ onPreview: previews, previewEpoch, onPreviewEnd });
   const pressGuard = usePressStartedInside(ref);
   const endHover = (): void => hover.end({ when: 'now' });
   useEffect(() => {
@@ -223,7 +278,7 @@ export function VariablePicker({
     return () => element?.removeEventListener(PICKER_RESTORE_EVENT, endHover);
   });
   const holdSelected = useHoldSelectedInView(listRef, {
-    rows: filtered.map((variable) => variable.binding).join('\n'),
+    rows: `${String(slice.shown)}\n${filtered.map((variable) => variable.binding).join('\n')}`,
     following: typing === undefined && activeBinding === undefined && search === '' && selectedBinding !== undefined,
   });
 
@@ -266,7 +321,7 @@ export function VariablePicker({
             ref={optionsMenu.ref}
             className="embed-editor_varpicker-options"
             aria-label={translate('style.variablePicker.viewOptions')}
-            title={translate('style.variablePicker.viewOptions')}
+            data-tooltip={translate('style.variablePicker.viewOptions')}
             aria-haspopup="menu"
             aria-expanded={optionsMenu.open}
             // Pressing it must not take focus (or the text) from the search box.
@@ -303,7 +358,7 @@ export function VariablePicker({
         </div>
       ) : undefined}
       <div
-        ref={listRef}
+        ref={setList}
         className="embed-editor_varpicker-list"
         onWheel={holdSelected.release}
         onPointerDown={holdSelected.release}
@@ -323,6 +378,7 @@ export function VariablePicker({
             allVariables={listed}
             offered={offered}
             grouped={grouped}
+            panelBlocks={panelBlocks}
             refused={refused}
             hiddenNames={hidden}
             overridden={overriddenHere}
@@ -334,8 +390,10 @@ export function VariablePicker({
             onToggleCollapse={toggleCollapse}
             onPick={onPick}
             onHover={hover.enter}
+            shownRows={shownRows}
           />
         )}
+        {slice.more ? <div ref={slice.sentinelRef} aria-hidden="true" /> : undefined}
       </div>
     </Popup>
   );
@@ -388,7 +446,19 @@ export type PreviewEndTiming = { readonly when: 'now' | 'batched' };
 // winning, and a pending one is cancelled when the pointer leaves or the picker closes,
 // so a stale frame can never re-show a preview after the restore. Hover events are
 // pointer events dispatched by the page; nothing here depends on real pointer hardware.
-function useHoverPreview({
+// Whether previews are offered: always in the picker's own search box, and while typing only where
+// they are the canvas's alone.
+function previewsOf(
+  { typing, previewWhileTyping }: { readonly typing: boolean; readonly previewWhileTyping: 'canvas' | undefined },
+  onPreview: ((binding: string, epoch: number) => void) | undefined,
+): ((binding: string, epoch: number) => void) | undefined {
+  if (typing) {
+    return previewWhileTyping === 'canvas' ? onPreview : undefined;
+  }
+  return onPreview;
+}
+
+export function useHoverPreview({
   onPreview,
   previewEpoch,
   onPreviewEnd,
@@ -489,6 +559,8 @@ export function pickerVariables(
     readonly showAll?: boolean | undefined;
     /** How many parents up each local scope's selector is declared; nearer scopes sort first. */
     readonly scopeDepth?: ReadonlyMap<string, number> | undefined;
+    /** `given` keeps the list's own order (the Variables panel's); `name`, the default, sorts it. */
+    readonly order?: 'name' | 'given' | undefined;
   } = {},
 ): ProjectVariable[] {
   const declared = declaredValues(vars);
@@ -516,8 +588,8 @@ export function pickerVariables(
         pool
       : engineKnows(prop, supports)
         ? // The browser's own grammar decides, at the slot the pick lands in (valueSlot.ts). The
-          // variable's type guess (Color, Size...) is not consulted: `10%` is no colour on its own
-          // and a colour-mix() percentage inside one.
+          // variable's type guess (Color, Size...) is not consulted: `10%` is no color on its own
+          // and a color-mix() percentage inside one.
           [
             ...filterBySlot(
               pool.map((variable) => ({ item: variable, computed: computedOf(variable), keep: sameVariable(variable.binding, context.selectedBinding) })),
@@ -532,14 +604,17 @@ export function pickerVariables(
   // nothing; the grammar slot has already narrowed the pool, so that is what is offered.
   const slotted = slotRule !== undefined && judged.length === 0 ? pool : judged;
   const depthOf = (variable: ProjectVariable): number => (variable.group === '' ? -1 : (context.scopeDepth?.get(variable.group) ?? 0));
-  const sorted = [...slotted].sort(
-    (left, right) =>
-      Number(right.file === LOCAL_FILE) - Number(left.file === LOCAL_FILE) ||
-      (left.file === LOCAL_FILE && right.file === LOCAL_FILE ? depthOf(left) - depthOf(right) : 0) ||
-      left.collection.localeCompare(right.collection) ||
-      left.group.localeCompare(right.group) ||
-      left.name.localeCompare(right.name),
-  );
+  const sorted =
+    context.order === 'given'
+      ? slotted
+      : [...slotted].sort(
+          (left, right) =>
+            Number(right.file === LOCAL_FILE) - Number(left.file === LOCAL_FILE) ||
+            (left.file === LOCAL_FILE && right.file === LOCAL_FILE ? depthOf(left) - depthOf(right) : 0) ||
+            left.collection.localeCompare(right.collection) ||
+            left.group.localeCompare(right.group) ||
+            left.name.localeCompare(right.name),
+        );
   if (!query) {
     return sorted;
   }
@@ -606,18 +681,24 @@ export function PickerCollections({
   allVariables,
   offered,
   grouped = true,
+  panelBlocks,
   refused,
   hiddenNames,
   overridden,
   details,
+  shownRows,
 }: {
   variables: ProjectVariable[];
+  /** The bindings drawn so far, of a long list drawn a batch at a time; absent draws every row. */
+  shownRows?: ReadonlySet<string> | undefined;
   /** Every variable the picker knows, so a scope is grouped the way the panel groups it however the list is narrowed. */
   allVariables?: readonly ProjectVariable[] | undefined;
   /** What the picker offers before the search: group sizes are judged on it. */
   offered?: readonly ProjectVariable[] | undefined;
   /** One flat list when false. */
   grouped?: boolean;
+  /** The panel's own blocks per file's rule group, for the panel's listing (VariablePicker's `panel`). */
+  panelBlocks?: ReadonlyMap<string, readonly NameBlock[]> | undefined;
   /** Bindings listed by "show all" that are not valid for the property: drawn muted. */
   refused?: ReadonlySet<string> | undefined;
   /** Names hidden from suggestions: listed (by "show all") dimmed with a mark. */
@@ -640,6 +721,11 @@ export function PickerCollections({
   return byCollection(variables).map(({ collection, groups }) => {
     // A search always expands (so matches aren't hidden behind a collapsed head).
     const open = !!query || !collapsed.has(collection);
+    const drawnYet = (variable: ProjectVariable): boolean => shownRows === undefined || shownRows.has(variable.binding);
+    // An open collection none of whose rows are drawn yet comes with them.
+    if (open && !groups.some(({ items }) => items.some(drawnYet))) {
+      return undefined;
+    }
     return (
       <div key={collection} className="embed-editor_varpicker-collection">
         <button type="button" className="embed-editor_varpicker-collection-head" aria-expanded={open} onClick={() => onToggleCollapse(collection)}>
@@ -650,7 +736,10 @@ export function PickerCollections({
         </button>
         {open
           ? groups.map(({ group, items }) => {
-              const blocks = blocksOf(collection, group, items, allVariables, offered, { grouped, query });
+              if (!items.some(drawnYet)) {
+                return undefined;
+              }
+              const blocks = blocksOf(collection, group, items, allVariables, offered, { grouped, query, panelBlocks });
               const scopeLabel = group && !isRootScope(group) ? group : undefined;
               const hasNamedGroups = blocks.some((block) => block.title !== undefined);
               const flatRun = blocks.some((block) => block.title === undefined);
@@ -658,12 +747,16 @@ export function PickerCollections({
                 <div key={group || '_'} className="embed-editor_varpicker-group">
                   {/* A scope with no ungrouped run still names itself, on one line. */}
                   {scopeLabel !== undefined && !flatRun ? (
-                    <div className="embed-editor_varpicker-group-name" title={scopeLabel}>
+                    <div className="embed-editor_varpicker-group-name" data-tooltip={scopeLabel}>
                       {scopeLabel}
                     </div>
                   ) : undefined}
                   {blocks.map((block) => {
-                    const rows = block.items.map((variable) => {
+                    const blockRows = block.items.filter(drawnYet);
+                    if (blockRows.length === 0) {
+                      return undefined;
+                    }
+                    const rows = blockRows.map((variable) => {
                       const detail = details?.get(variable.binding);
                       return (
                         <PickerItem
@@ -696,7 +789,7 @@ export function PickerCollections({
                     // are options of the labelled group, the heading itself is not an option.
                     return (
                       <div key={`s:${block.title ?? ''}`} role="group" aria-label={flatHeading} className="embed-editor_varpicker-family">
-                        <div className="embed-editor_varpicker-family-name" aria-hidden="true" title={flatHeading}>
+                        <div className="embed-editor_varpicker-family-name" aria-hidden="true" data-tooltip={flatHeading}>
                           {flatHeading}
                         </div>
                         {rows}
@@ -726,9 +819,10 @@ function blocksOf(
   items: ProjectVariable[],
   allVariables: readonly ProjectVariable[] | undefined,
   offered: readonly ProjectVariable[] | undefined,
-  options: { readonly grouped: boolean; readonly query?: string },
+  options: BlockOptions,
 ): Array<{ readonly title: string | undefined; readonly items: ProjectVariable[] }> {
-  const blocks = panelBlocksOf(collection, group, items, allVariables, offered, options);
+  const given = options.panelBlocks?.get(panelBlockKey(collection, group));
+  const blocks = given === undefined ? panelBlocksOf(collection, group, items, allVariables, offered, options) : givenBlocks(given, items);
   return options.query !== undefined && options.query !== '' ? rankedBlocks(blocks, items, options.query) : blocks;
 }
 
@@ -789,6 +883,29 @@ function panelBlocksOf(
   return [...(flat.length > 0 ? [{ title: undefined, items: flat }] : []), ...groups];
 }
 
+// How a scope's rows are cut into blocks: grouped or flat, narrowed by a search, and, for the panel's
+// listing, the panel's own blocks for each file's rule group (panelVariableList.ts).
+interface BlockOptions {
+  readonly grouped: boolean;
+  readonly query?: string;
+  readonly panelBlocks?: ReadonlyMap<string, readonly NameBlock[]> | undefined;
+}
+
+// The panel's blocks as given, each holding the rows still listed, in the panel's order; a block with
+// none left is dropped, and a listed row no block names (none should be) is kept at the end.
+function givenBlocks(given: readonly NameBlock[], items: ProjectVariable[]): Array<{ readonly title: string | undefined; readonly items: ProjectVariable[] }> {
+  const byName = new Map(items.map((variable): [string, ProjectVariable] => [`--${variable.name}`, variable]));
+  const placed = new Set<string>();
+  const blocks = given.flatMap((block) => {
+    const rows = block.names.flatMap((name) => byName.get(name) ?? []);
+    rows.forEach((variable) => placed.add(variable.binding));
+    return rows.length === 0 ? [] : [{ title: block.title, items: rows }];
+  });
+  const rest = items.filter((variable) => !placed.has(variable.binding));
+  assert(placed.size + rest.length === items.length, 'givenBlocks: every listed row is drawn once');
+  return rest.length === 0 ? blocks : [...blocks, { title: undefined, items: rest }];
+}
+
 // Offered rows a group needs to be drawn as a group.
 const GROUP_ROWS_MIN = 2;
 
@@ -797,7 +914,7 @@ function drawingOrder(
   filtered: ProjectVariable[],
   allVariables: readonly ProjectVariable[],
   offered: readonly ProjectVariable[],
-  options: { readonly grouped: boolean; readonly query?: string },
+  options: BlockOptions,
 ): ProjectVariable[] {
   const ordered: ProjectVariable[] = [];
   for (const { collection, groups } of byCollection(filtered)) {
@@ -870,7 +987,7 @@ export function PickerItem({
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onPick(variable.binding)}
       onPointerEnter={() => onHover?.(variable.binding)}
-      title={[`${collection} / ${groupPrefix}${variable.name}${valueSuffix}${note === '' ? '' : ` (${note})`}`, ...lines].join('\n')}
+      data-tooltip={[`${collection} / ${groupPrefix}${variable.name}${valueSuffix}${note === '' ? '' : ` (${note})`}`, ...lines].join('\n')}
     >
       {variable.type === 'Color' ? (
         <VariableSwatch binding={variable.binding} />
@@ -950,7 +1067,7 @@ export function withScopedVariables(vars: ProjectVariable[], answer: DefinedAnsw
   const known = new Set(vars.flatMap((variable) => customPropertyOf(variable.binding) ?? []));
   const added: ProjectVariable[] = [];
   for (const [name, declaration] of answer.scoped) {
-    if (known.has(name) || !answer.names.has(name) || added.length >= SCOPED_ROWS_MAX) {
+    if (known.has(name) || !answer.names.has(name)) {
       continue;
     }
     added.push({
@@ -966,8 +1083,8 @@ export function withScopedVariables(vars: ProjectVariable[], answer: DefinedAnsw
   return added.length === 0 ? vars : [...added, ...vars];
 }
 
-// The most rows scoped declarations add: the canvas reports no more than this many names either.
-const SCOPED_ROWS_MAX = 512;
+// Rows drawn at a time; each is a button with a swatch or an icon.
+const ROWS_BATCH = 200;
 
 // How far up each local scope's selector is declared, for the order of the scope groups.
 function scopeDepths(answer: DefinedAnswer | undefined): ReadonlyMap<string, number> {
@@ -1055,8 +1172,7 @@ function useDefinedVariables(vars: readonly ProjectVariable[]): DefinedAnswer | 
       asked.every((name) => name.startsWith('--')),
       'Only custom properties are asked about',
     );
-    // Computed values for the swatch and validity; the winning declaration, traced up the parents, for the text.
-    void queryCanvas(path, [], [], asked, { winning: asked.slice(0, WINNING_NAMES_MAX), scoped: true }).then((reply) => {
+    void askAbout(path, asked).then((reply) => {
       if (live && reply !== undefined) {
         const answer: DefinedAnswer = {
           // Everything the page computed: the names asked, and the scoped ones it added.
@@ -1083,7 +1199,28 @@ function useDefinedVariables(vars: readonly ProjectVariable[]): DefinedAnswer | 
   return fresh?.key === cacheKey ? fresh.answer : cachedAnswer(cacheKey);
 }
 
-// A colour variable's swatch: what it resolves to on the selected element,
+// Computed values for the swatch and validity; the winning declaration, traced up the parents, for the
+// text. One question traces at most WINNING_NAMES_MAX names (the reply's parser refuses more), so a
+// project with more variables is asked in turns and the answers joined; undefined when the page is silent.
+async function askAbout(path: string, asked: readonly string[]): Promise<Pick<CanvasAnswer, 'computedProps' | 'winning' | 'scoped'> | undefined> {
+  let computedProps: CanvasAnswer['computedProps'] = {};
+  let winning: CanvasAnswer['winning'] = {};
+  let scoped: CanvasAnswer['scoped'] = {};
+  for (let start = 0; start < asked.length; start += WINNING_NAMES_MAX) {
+    const names = asked.slice(start, start + WINNING_NAMES_MAX);
+    const first = start === 0;
+    const reply = await queryCanvas(path, [], [], names, { winning: names, scoped: first });
+    if (reply === undefined) {
+      return undefined;
+    }
+    computedProps = { ...computedProps, ...reply.computedProps };
+    winning = { ...winning, ...reply.winning };
+    scoped = first ? reply.scoped : scoped;
+  }
+  return { computedProps, winning, scoped };
+}
+
+// A color variable's swatch: what it resolves to on the selected element,
 // asked of the page (computedColor.ts), since a variable means nothing in the
 // panel's own document and can differ by element (a theme class, a scheme).
 // The checkerboard behind shows through a transparent or translucent value.
@@ -1113,7 +1250,7 @@ function VariableSwatch({ binding }: { binding: string }) {
 // and is given its place and height in a layout effect (usePickerPosition), and
 // a row centred before that is centred in a list that then changes height.
 export function useHoldSelectedInView(
-  listRef: React.RefObject<HTMLDivElement>,
+  listRef: { readonly current: HTMLElement | undefined },
   { rows, following }: { readonly rows: string; readonly following: boolean },
 ): { readonly release: () => void } {
   const released = useRef(false);
@@ -1218,9 +1355,14 @@ function usePickerNavigation(
   {
     typing,
     search,
+    selectedBinding,
+    reveal,
   }: {
     readonly typing: { readonly query: string; readonly navigationRef: MutableRefObject<PickerNavigation | undefined> } | undefined;
     readonly search: string;
+    readonly selectedBinding: string | undefined;
+    /** Draws at least this many rows, for a mark that moves past the ones drawn. */
+    readonly reveal: (count: number) => void;
   },
   onPreview: ((binding: string, epoch: number) => void) | undefined,
   previewEpoch: () => number,
@@ -1231,20 +1373,20 @@ function usePickerNavigation(
   const fallback = typing === undefined ? undefined : variables[0]?.binding;
   const visible = marked !== undefined && variables.some((variable) => variable.binding === marked) ? marked : undefined;
   const activeBinding = visible ?? fallback;
-  const rows = (): HTMLElement[] => [...(ref.current?.querySelectorAll<HTMLElement>('.embed-editor_varpicker-item') ?? [])];
   const navigation: PickerNavigation = {
     move: (step) => {
-      const list = rows();
-      if (list.length === 0) {
+      const count = variables.length;
+      if (count === 0) {
         return;
       }
-      const from = startingRow(list, activeBinding);
-      const next = from < 0 ? (step === 1 ? 0 : list.length - 1) : (from + step + list.length) % list.length;
+      const from = startingRow(variables, activeBinding, selectedBinding);
+      const next = from < 0 ? (step === 1 ? 0 : count - 1) : (from + step + count) % count;
       assert(next >= 0, 'usePickerNavigation: the next row is on the list');
-      assert(next < list.length, 'usePickerNavigation: the next row is on the list');
-      const binding = list[next]?.dataset['binding'];
+      assert(next < count, 'usePickerNavigation: the next row is on the list');
+      const binding = variables[next]?.binding;
+      reveal(next + 1);
       setMarked(binding);
-      if (typing === undefined && binding !== undefined) {
+      if (binding !== undefined) {
         onPreview?.(binding, previewEpoch());
       }
     },
@@ -1283,14 +1425,14 @@ function usePickerNavigation(
 }
 
 // Where the arrows start: the marked row, else the applied variable's row, else none (-1).
-function startingRow(rows: readonly HTMLElement[], activeBinding: string | undefined): number {
+function startingRow(rows: readonly ProjectVariable[], activeBinding: string | undefined, selectedBinding: string | undefined): number {
   if (activeBinding !== undefined) {
-    const index = rows.findIndex((row) => row.dataset['binding'] === activeBinding);
+    const index = rows.findIndex((row) => row.binding === activeBinding);
     if (index >= 0) {
       return index;
     }
   }
-  return rows.findIndex((row) => row.classList.contains('is-selected'));
+  return rows.findIndex((row) => sameVariable(row.binding, selectedBinding));
 }
 
 // The chooser's own search box: ↑ and ↓ move through the list, Enter takes the

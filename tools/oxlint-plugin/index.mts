@@ -9,6 +9,7 @@ import { commentSentence, requireDisableReason } from './comments.mts';
 import { naming } from './naming.mts';
 import { noBooleanParameter } from './noBooleanParameter.mts';
 import { noNativeSelect } from '../../scripts/eslintPlugin/noNativeSelect.mts';
+import { noNativeTitle } from '../../scripts/eslintPlugin/noNativeTitle.mts';
 import { noNull } from './noNull.mts';
 import { restrictedSyntax } from './restrictedSyntax.mts';
 import { sourceLayers } from './sourceLayers.mts';
@@ -25,6 +26,7 @@ export const rules = {
   'no-compound-assert': noCompoundAssert,
   'no-enum': noEnum,
   'no-native-select': noNativeSelect,
+  'no-native-title': noNativeTitle,
   'no-null': noNull,
   'no-overloads': noOverloads,
   'no-partial-parameter': noPartialParameter,

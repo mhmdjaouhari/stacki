@@ -7,7 +7,8 @@ import { assert } from '../../../shared/core/assert';
 import { pseudoPath, type PseudoLayer } from '../../../shared/page/pseudoPath';
 import type { Box } from './outlineBoxes';
 import type { PreviewMessage } from './previewMessages';
-import { NO_TEXT_MARKS, type TextMarks } from './previewMessages';
+import { outlineKind, type OutlineKind } from '../../../shared/properties/outlineOwnership';
+import { NO_TEXT_MARKS, type TextMarkBox, type TextMarks } from './previewMessages';
 import { ownerClasses } from './textOwnerState';
 import { copiesToDraw, hoverIsSelection, loopChildPaths, collapseKind, onePerPlace, outlineBoxPath, unionBox } from './outlineBoxes';
 import { clipBand, spacingBands, withLiveSpacing, type CollapsePartner } from './spacingBands';
@@ -56,6 +57,16 @@ type RectsMessage = Extract<PreviewMessage, { readonly kind: 'rects' }>;
 export type RectMap = RectsMessage['rects'];
 export type SpacingMap = RectsMessage['spacing'];
 
+/** A component the selected node draws at the clicked place, picked at run time so no node of the open file names it. */
+export interface RenderedMark {
+  /** The selection it belongs to, as the canvas path: drawn only while that is selected. */
+  readonly hostPath: string;
+  readonly path: string;
+  readonly occurrence: number;
+  readonly label: string;
+  readonly onOpen: () => void;
+}
+
 interface PreviewOverlaysProps {
   readonly rects: RectMap;
   readonly spacing: SpacingMap;
@@ -75,8 +86,10 @@ interface PreviewOverlaysProps {
   readonly focusWhole: boolean;
   /** Hovered or picked text of the selected instance; absent where the canvas reports none. */
   readonly textMarks?: TextMarks | undefined;
-  readonly overlayInfo?: (path: string) => OverlayInfo | undefined;
+  /** What a node's outline says about it; `occurrence` names one of its copies, for a node that differs per copy. */
+  readonly overlayInfo?: (path: string, occurrence?: number) => OverlayInfo | undefined;
   readonly onOpenComponent?: ((path: string, occurrence: number) => void) | undefined;
+  readonly rendered?: RenderedMark | undefined;
   /** The open file's path prefix ('' for a page): a hover outside it is a deep hover (shared/properties/deepOutline.ts). */
   readonly pathScope?: string | undefined;
 }
@@ -106,12 +119,14 @@ export function deepOutlineInfo(path: string): OverlayInfo | undefined {
 }
 
 export function PreviewOverlays(props: PreviewOverlaysProps) {
+  const highlight = useSyncExternalStore(subscribeCanvasHighlight, canvasHighlight, canvasHighlight);
   return (
     <>
       {!props.focusWhole && <FocusOverlays path={props.focusPath} rects={props.rects} scale={props.scale} />}
       <SpacingOverlays {...props} />
       <NodeOutlines {...props} />
-      <TextMarkOutlines marks={props.textMarks ?? NO_TEXT_MARKS} instances={selectionBoxes(props)} scale={props.scale} />
+      <RenderedOutline {...props} />
+      <TextMarkOutlines marks={props.textMarks ?? NO_TEXT_MARKS} instances={outlineBoxes(props, highlight)} scale={props.scale} />
     </>
   );
 }
@@ -136,6 +151,9 @@ function SpacingOverlays(props: PreviewOverlaysProps) {
   const boxes = props.rects[selectedPath] ?? [];
   const measurements = props.spacing[selectedPath] ?? [];
   const box = boxes[props.selOcc ?? 0] ?? boxes[0];
+  if (box?.hidden === true) {
+    return undefined;
+  }
   const measurement = measurements[props.selOcc ?? 0] ?? measurements[0] ?? undefined;
   const sized = withLiveSpacing(measurement, spacingHover.kind, spacingHover.live);
   return spacingBands(box, sized, spacingHover.kind, spacingHover.sides).flatMap((drawn, index) => {
@@ -186,7 +204,13 @@ function NodeOutlines(props: PreviewOverlaysProps) {
     : targets;
   return outlines.flatMap((outline) => {
     if (outline.pseudo !== undefined) {
-      return <PseudoOutline key={`${outline.slot}-pseudo`} outline={outline} rects={props.rects} scale={props.scale} />;
+      // Inside a component (an instance, or markup rendered by a component file) the pseudo-element reads as the component's: green.
+      const kind = outlineKind({
+        insideComponent: outsideScope(outline.path, props.pathScope ?? ''),
+        insideSlot: false,
+        nodeKind: props.overlayInfo?.(outline.path)?.kind === 'component' ? 'component' : 'element',
+      });
+      return <PseudoOutline key={`${outline.slot}-pseudo`} outline={outline} rects={props.rects} scale={props.scale} kind={kind} />;
     }
     // A deep hover or a highlight names a node inside a closed component, which the open file's tree cannot label.
     const info =
@@ -201,15 +225,32 @@ function NodeOutlines(props: PreviewOverlaysProps) {
     const boxes = loop !== undefined ? [loop] : copiesToDraw(all, outline.occ);
     // Hovering a slot says nothing inside it can be picked: a muted fill, not the accent. Picking the slot itself stays as it was.
     const muted = info.hostContent && outline.type === 'hover';
+    // Words the frame reports for this path name it as their component instance (`scope`), whatever the Navigator calls the node
+    // (a dynamic tag, a fragment): it is a component. A deep hover names a node as the editor would outline it with the component
+    // open, so it is the open view's, not a closed component's own markup.
     return boxes.map((box, index) => {
       const collapse = collapseKind(box);
+      // A dynamic tag in a loop is a different component in each copy (a page built from CMS sections): each box is named
+      // by its own copy. Every other node answers the same for any copy.
+      const boxInfo =
+        (outline.slot === 'sel' || !outsideScope(outline.path, props.pathScope ?? '') ? props.overlayInfo?.(outline.path, all.indexOf(box)) : undefined) ??
+        info;
+      const kind = outlineKind({
+        insideComponent: false,
+        insideSlot: false,
+        nodeKind: boxInfo.kind === 'element' && ownsMarkedWords(props.textMarks, outline.path) ? 'component' : boxInfo.kind,
+      });
+      // The selection holding a component named below it reads as its parent, and gives up its tag where the two
+      // would print over each other: the named component's says more.
+      const inner = outline.slot === 'sel' ? renderedBox(props) : undefined;
+      const covered = inner !== undefined && tagsCollide(box, inner, props.scale);
       return (
         <div
           key={`${outline.slot}-${index}`}
-          className={`node-outline ${outline.type} ${info.kind}${info.bound ? ' bound' : ''}${muted ? ` host-content${props.selPath === outline.path ? ' is-selected' : ''}` : ''}${collapse === 'none' ? '' : ` collapsed is-${collapse}`}${ownerClasses(
+          className={`node-outline ${outline.type} ${kind}${inner === undefined || kind !== 'component' ? '' : ' parent'}${info.bound ? ' bound' : ''}${muted ? ` host-content${props.selPath === outline.path ? ' is-selected' : ''}` : ''}${collapse === 'none' ? '' : ` collapsed is-${collapse}`}${ownerClasses(
             props.textMarks,
             {
-              ownable: info.kind === 'component' && !info.isLayout,
+              ownable: kind === 'component' && !boxInfo.isLayout,
               path: outline.path,
               slot: outline.slot === 'highlight' ? 'highlight' : outline.type === 'sel' ? 'sel' : 'hover',
               pointedAt: props.hoverPath === outline.path,
@@ -217,21 +258,36 @@ function NodeOutlines(props: PreviewOverlaysProps) {
           )}`}
           style={boxStyle(box, props.scale)}
         >
-          <span className={`node-outline-tag ${box.y * props.scale < 20 ? 'inside' : ''}`}>
-            {outlineIcon(info)}
-            {info.label}
-            {outline.slot === 'sel' && <ComponentEditButton info={info} path={outline.path} occurrence={all.indexOf(box)} onOpen={props.onOpenComponent} />}
-            {/* A highlight shows the selected chip's component icon, but opens nothing: it is display only. */}
-            {outline.slot === 'highlight' && outline.type === 'sel' && info.kind === 'component' && (
-              <span className="node-outline-edit" aria-hidden="true">
-                <ComponentEditIcon size={12} />
-              </span>
-            )}
-          </span>
+          {!covered && (
+            <span className={`node-outline-tag ${box.y * props.scale < 20 ? 'inside' : ''}`}>
+              {outlineIcon(boxInfo)}
+              {boxInfo.label}
+              {outline.slot === 'sel' && (
+                <ComponentEditButton info={boxInfo} path={outline.path} occurrence={all.indexOf(box)} onOpen={props.onOpenComponent} />
+              )}
+              {/* A highlight shows the selected chip's component icon, but opens nothing: it is display only. */}
+              {outline.slot === 'highlight' && outline.type === 'sel' && boxInfo.kind === 'component' && (
+                <span className="node-outline-edit" aria-hidden="true">
+                  <ComponentEditIcon size={12} />
+                </span>
+              )}
+            </span>
+          )}
         </div>
       );
     });
   });
+}
+
+// The kind of outline around words: the element holding them is the component's own unless the page wrote it (a slot child), and
+// words the page passes in are inside the instance's slot by construction.
+function markKind(box: TextMarkBox): OutlineKind {
+  return outlineKind({ insideComponent: true, insideSlot: box.owner === 'slot', nodeKind: 'element' });
+}
+
+// Whether hovered or picked words name `path` as the component instance that owns them.
+function ownsMarkedWords(marks: TextMarks | undefined, path: string): boolean {
+  return marks?.hover?.scope === path || marks?.picked?.scope === path;
 }
 
 function ComponentEditButton({
@@ -245,7 +301,6 @@ function ComponentEditButton({
   readonly occurrence: number;
   readonly onOpen: PreviewOverlaysProps['onOpenComponent'];
 }) {
-  const translate = useTranslate();
   if (info.kind !== 'component') {
     return undefined;
   }
@@ -258,21 +313,54 @@ function ComponentEditButton({
   if (!onOpen) {
     return undefined;
   }
+  return <EditButton name={info.label} onOpen={() => onOpen(path, occurrence)} />;
+}
+
+function EditButton({ name, onOpen }: { readonly name: string; readonly onOpen: () => void }) {
+  const translate = useTranslate();
   return (
     <button
       type="button"
       className="node-outline-edit"
-      aria-label={translate('preview.overlay.editComponent', { name: info.label })}
+      aria-label={translate('preview.overlay.editComponent', { name })}
       data-tooltip={translate('preview.overlay.editTip')}
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onClick={(event) => {
         event.stopPropagation();
-        onOpen(path, occurrence);
+        onOpen();
       }}
     >
       <ComponentEditIcon size={12} />
     </button>
+  );
+}
+
+// The box of the component named inside the selection, while its selection is the one drawn.
+function renderedBox(props: PreviewOverlaysProps): Box | undefined {
+  const rendered = props.rendered;
+  if (rendered === undefined || rendered.hostPath !== props.selPath || props.selPseudo !== undefined) {
+    return undefined;
+  }
+  const all = props.rects[rendered.path];
+  return all?.[rendered.occurrence];
+}
+
+// A component picked at run time, drawn as a selected instance with its own open button. It stays while its holder is
+// selected, so the pointer can travel to the button.
+function RenderedOutline(props: PreviewOverlaysProps) {
+  const box = renderedBox(props);
+  if (box === undefined || props.rendered === undefined) {
+    return undefined;
+  }
+  return (
+    <div className="node-outline sel component rendered" style={boxStyle(box, props.scale)}>
+      <span className={`node-outline-tag ${box.y * props.scale < 20 ? 'inside' : ''}`}>
+        <ElementComponentIcon size={11} />
+        {props.rendered.label}
+        <EditButton name={props.rendered.label} onOpen={props.rendered.onOpen} />
+      </span>
+    </div>
   );
 }
 
@@ -312,7 +400,17 @@ function outlineTargets(props: PreviewOverlaysProps, highlight: CanvasHighlight 
 
 // A ::before or ::after outline: its own measured box (framePseudo.ts), named
 // as its navigator row is, with no component button (it is CSS, not markup).
-function PseudoOutline({ outline, rects, scale }: { readonly outline: OutlineTarget; readonly rects: RectMap; readonly scale: number }) {
+function PseudoOutline({
+  outline,
+  rects,
+  scale,
+  kind,
+}: {
+  readonly outline: OutlineTarget;
+  readonly rects: RectMap;
+  readonly scale: number;
+  readonly kind: OutlineKind;
+}) {
   assert(outline.pseudo !== undefined, 'PseudoOutline: the outline is a pseudo-element');
   const all = rects[pseudoPath(outline.path, outline.pseudo)];
   if (!all) {
@@ -320,7 +418,7 @@ function PseudoOutline({ outline, rects, scale }: { readonly outline: OutlineTar
   }
   const boxes = copiesToDraw(all, outline.occ);
   return boxes.map((box, index) => (
-    <div key={`${outline.type}-pseudo-${index}`} className={`node-outline ${outline.type} element`} style={boxStyle(box, scale)}>
+    <div key={`${outline.type}-pseudo-${index}`} className={`node-outline ${outline.type} pseudo ${kind}`} style={boxStyle(box, scale)}>
       <span className={`node-outline-tag ${box.y * scale < 20 ? 'inside' : ''}`}>
         <PseudoElementIcon size={11} />
         ::{outline.pseudo}
@@ -372,7 +470,7 @@ function TextMarkOutlines({ marks, instances, scale }: { readonly marks: TextMar
     ...(marks.picked ? [['sel', marks.picked] as const] : []),
   ];
   return drawn.map(([type, box]) => (
-    <div key={type} className={`node-outline ${type} component text-mark`} style={boxStyle(box, scale)}>
+    <div key={type} className={`node-outline ${type} ${markKind(box)} text-mark`} style={boxStyle(box, scale)}>
       {!instances.some((instance) => tagsCollide(instance, box, scale)) && (
         <span className={`node-outline-tag ${box.y * scale < 20 ? 'inside' : ''}`}>
           {box.kind === 'component' ? <ElementComponentIcon size={11} /> : <TextIcon size={11} />}
@@ -383,22 +481,25 @@ function TextMarkOutlines({ marks, instances, scale }: { readonly marks: TextMar
   ));
 }
 
-// The boxes the selection's outlines are drawn on, so text marks can keep
-// their tags off the selection's tag.
-function selectionBoxes(props: PreviewOverlaysProps): readonly Box[] {
-  if (!props.selPath) {
-    return [];
+// The boxes every node outline of this render is drawn on (hover, selection, highlight), so a text mark never draws its own tag
+// over one of theirs: two tags at one corner print over each other ("text" and "heading" garbled into one chip). The node
+// outline's tag wins, so a hovered text reads exactly as the same text clicked.
+function outlineBoxes(props: PreviewOverlaysProps, highlight: CanvasHighlight | undefined): readonly Box[] {
+  const inner = renderedBox(props);
+  const boxes: Box[] = inner === undefined ? [] : [inner];
+  for (const outline of outlineTargets(props, highlight)) {
+    if (outline.pseudo !== undefined) {
+      continue;
+    }
+    const info = props.overlayInfo?.(outline.path);
+    const all = props.rects[outlineBoxPath(outline.path, info?.nodeKind)] ?? props.rects[outline.path];
+    if (all === undefined) {
+      continue;
+    }
+    const loop = info?.nodeKind === 'map' ? loopBox(props.rects, outline.path, info.childCount) : undefined;
+    boxes.push(...(loop !== undefined ? [loop] : copiesToDraw(all, outline.occ)));
   }
-  const info = props.overlayInfo?.(props.selPath);
-  const all = props.rects[outlineBoxPath(props.selPath, info?.nodeKind)] ?? props.rects[props.selPath];
-  if (!all) {
-    return [];
-  }
-  const loop = info?.nodeKind === 'map' ? loopBox(props.rects, props.selPath, info.childCount) : undefined;
-  if (loop !== undefined) {
-    return [loop];
-  }
-  return copiesToDraw(all, props.selOcc);
+  return boxes;
 }
 
 // Tags sit on their box's top-left corner, so two boxes whose corners lie

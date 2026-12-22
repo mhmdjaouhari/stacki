@@ -2,7 +2,9 @@
 // a number in bounds), the state the field holds, the actions it takes and its
 // placeholder (PropField.tsx).
 
+import { objectGroupFieldsOf, objectGroupShape } from './objectGroupValue';
 import { PropValuePolicyContext } from './propValuePolicy';
+import { usePropFieldExtra } from './propFieldExtras';
 import { useTranslate } from '../../lib/i18n/useTranslate';
 import { ENGLISH_TRANSLATE } from '../../../shared/properties/i18n/englishTranslator';
 import type { Translator } from '../../../shared/properties/i18n/messageRef';
@@ -24,8 +26,12 @@ import { arrayItems, objectFields } from './arrayValue';
 import { optionAttr } from './propKinds';
 import { decideNormalField, planReset, type ResetPlan } from './normalFieldDecision';
 import { reportBindingRemoved } from './codeCleared';
+import { toastTicket } from '../../ui/toastRelevance';
 import { deprecationOf, readPropDocumentation } from '../../editor/propDocumentation';
 import LinkField from './LinkField';
+import type { SpreadFieldReading } from '../../editor/spread/spreadFields';
+import { useSpreadField } from './spread/useSpreadField';
+import type { SpreadView } from './spread/spreadDisplay';
 import { plainTextOf, textValue } from './propLiteral';
 
 export interface AssetContext {
@@ -63,6 +69,8 @@ export interface PropFieldProps {
   readonly field: FieldDefinition;
   readonly branchDefault?: string | number | undefined;
   readonly value?: Attr | undefined;
+  /** What the tag's spreads pass for this prop (spread/useSpreadField.ts); absent where the host reads none. */
+  readonly spread?: SpreadFieldReading | undefined;
   readonly nodeKey?: string | undefined;
   readonly bindContext?: RichContext | undefined;
   readonly slotOptions?: readonly string[] | undefined;
@@ -72,6 +80,11 @@ export interface PropFieldProps {
   readonly dataContext?: SourceContext | undefined;
   /** The element's class field offers "New Class list property" in its picker (classListProp.ts). */
   readonly classList?: ClassListOffer | undefined;
+  /**
+   * `inline`: the component writes this prop's HTML where only inline content is valid (an <h1>, a <p>, a <button>;
+   * shared/page/htmlContentModel.ts), so its text field is one run of words with inline marks (InlineHtmlField).
+   */
+  readonly htmlHost?: 'inline' | undefined;
   readonly onChange: ValueChange;
 }
 export function attrText(value: Attr | undefined): string | undefined {
@@ -135,6 +148,10 @@ export function isBoundValue(field: FieldDefinition, value: Attr | undefined) {
   // — is a program, and the code editor is the only field that can show one.
   // An object of simple fields is the same: the object control writes it.
   if (field.type === 'code' && field.codeKind === 'object') {
+    // An object whose type names its fields can hold code in them (an imported image): still one object of fields.
+    if (objectGroupShape(field) !== undefined && objectGroupFieldsOf(source) !== undefined) {
+      return false;
+    }
     return objectFields(source) === undefined;
   }
   if (field.type === 'code') {
@@ -159,7 +176,8 @@ export function valueFromExpr(field: FieldDefinition, raw: string): Attr | undef
     return (field.options || []).includes(source) ? optionAttr(field, source) : undefined;
   }
   if (field.type === 'code' && field.codeKind === 'object') {
-    return objectFields(source) ? { type: 'expr', value: source } : undefined;
+    const fieldsShown = objectFields(source) !== undefined || (objectGroupShape(field) !== undefined && objectGroupFieldsOf(source) !== undefined);
+    return fieldsShown ? { type: 'expr', value: source } : undefined;
   }
   // An array of plain items survives the trip: the list can show it, so going
   // back to the control keeps the value rather than dropping the prop.
@@ -239,17 +257,30 @@ export function usePropFieldModel(props: PropFieldProps) {
   const field = policy === 'defaults' && !showsFallback ? { ...props.field, default: undefined, hint: '' } : props.field;
   const {
     branchDefault,
-    value,
+    value: written,
     nodeKey,
 
     assetContext,
 
     dataContext,
   } = props;
+  // `value` is what the control draws: the written attribute, or what a spread passes.
+  const spread = useSpreadField({ spread: props.spread, field: props.field, written, nodeKey, onChange: props.onChange, translate });
+  const value = spread.shown;
+  // Over things that differ the field says so in place of a value (propFieldExtras.ts mixed).
+  const extra = usePropFieldExtra(props.field.name);
+  const mixed = extra?.mixed ?? (spread.unknown ? spread.placeholder : undefined);
+  const spreadPlaceholder = mixed ?? spread.placeholder;
+  const hostReset = extra?.reset;
   const placeholderFor = (target: FieldDefinition) =>
-    policy === 'defaults' && !showsFallback ? '' : propFieldPlaceholder(target, assetContext, branchDefault);
+    spreadPlaceholder !== undefined && target.name === props.field.name
+      ? spreadPlaceholder
+      : policy === 'defaults' && !showsFallback
+        ? ''
+        : propFieldPlaceholder(target, assetContext, branchDefault);
   const { name, type } = field;
-  const isSet = value !== undefined;
+  // A host that holds the value says when it is not set (propFieldExtras.ts unset): the label is never marked set then.
+  const isSet = written !== undefined && extra?.unset !== true;
   const [menuPosition, setMenuPosition] = useState<FieldPosition | undefined>(undefined);
   const [custom, setCustom] = useState(false);
   const [insertAt, setInsertAt] = useState<FieldPickerAt | undefined>(undefined);
@@ -279,21 +310,38 @@ export function usePropFieldModel(props: PropFieldProps) {
   // media whatever it is called; otherwise its name says so.
   // A `@format` that names a kind decides it; the name only speaks when no format does.
   const format = readPropDocumentation(field.doc).format;
+  // A prop typed `ImageMetadata` is an imported picture whatever it is called.
+  const typedImage = field.valueType?.kind === 'image';
   const isMediaAttr =
-    format === undefined ? isMediaName(name) || field.defaultAsset !== undefined : MEDIA_FORMATS.has(format) || field.defaultAsset !== undefined;
+    typedImage ||
+    (format === undefined ? isMediaName(name) || field.defaultAsset !== undefined : MEDIA_FORMATS.has(format) || field.defaultAsset !== undefined);
   // Required and its note are an instance's concern: a defaults recipe or a
   // CMS entry states its own obligations (remoteCms.css marks those).
   const required = policy === 'instance' && isRequiredField(props.field, branchDefault);
-  const missingRequired = required && !isSet && !spreadsProps(assetContext?.siblingProps);
+  const missingRequired = required && isMissing({ view: spread.view, isSet, props: assetContext?.siblingProps });
   const deprecated = fieldDeprecation(props.field);
-  const normalBlockedText = normalFieldBlocked({ field, value, required }) ? translate('props.control.normalRequired') : undefined;
+  const normalBlockedText = normalFieldBlocked({ field, value: written, required }) ? translate('props.control.normalRequired') : undefined;
   // Reset removes the attribute; for a required prop that leaves the component without what it needs.
-  const resetPlan: ResetPlan = planReset({ field, value, required: required && !spreadsProps(assetContext?.siblingProps) });
+  // Over a spread, Reset takes the written value out and the spread's shows again.
+  const resetPlan: ResetPlan =
+    props.spread?.underneath === true && isSet
+      ? { kind: 'remove' }
+      : planReset({ field, value: isSet ? written : undefined, required: required && !spreadsProps(assetContext?.siblingProps) });
+  // A host's own Reset is always what Reset does, so the plan for clearing the field's own value never refuses it.
   const resetRefusal =
-    resetPlan.kind !== 'disabled' ? undefined : translate(resetPlan.reason === 'already-default' ? 'props.control.resetAlready' : 'props.control.resetNoEmpty');
+    hostReset !== undefined || policy === 'preview' || resetPlan.kind !== 'disabled'
+      ? undefined
+      : translate(resetPlan.reason === 'already-default' ? 'props.control.resetAlready' : 'props.control.resetNoEmpty');
   const isColor = isColorField(props.field);
   return {
     ...props,
+    value,
+    written,
+    onChange: spread.onChange,
+    spreadView: spread.view,
+    keepsDefault: spread.keepsDefault,
+    leaveSpreadField: spread.leave,
+    policy,
     field,
     name,
     type,
@@ -322,6 +370,8 @@ export function usePropFieldModel(props: PropFieldProps) {
     resetPlan,
     resetRefusal,
     isColor,
+    mixed,
+    hostReset,
   };
 }
 
@@ -344,6 +394,17 @@ export function isRequiredField(field: FieldDefinition, branchDefault: string | 
   return branchDefault === undefined;
 }
 
+// Whether a required prop reaches the component with nothing: not written (or
+// written and replaced by a spread) and not supplied by a spread. A host that
+// reads no spreads cannot tell, so any spread silences the warning.
+function isMissing(input: { readonly view: SpreadView | undefined; readonly isSet: boolean; readonly props: PropValues | undefined }): boolean {
+  const { view, isSet } = input;
+  if (view === undefined) {
+    return !isSet && !spreadsProps(input.props);
+  }
+  return !view.supplies && (!isSet || view.fromSpread);
+}
+
 // A spread (`{...rest}`) on the instance may well carry any prop, so a missing
 // one is not reported as missing.
 function spreadsProps(siblings: PropValues | undefined): boolean {
@@ -364,13 +425,13 @@ export function fieldDeprecation(field: FieldDefinition): string | undefined {
 // The `@format` words of a field that holds a file from the project: an image, a video, any other file.
 const MEDIA_FORMATS: ReadonlySet<string> = new Set(['image', 'video', 'file']);
 
-// A literal colour: hex, a colour function, or a CSS variable (a token).
+// A literal color: hex, a color function, or a CSS variable (a token).
 const COLOR_HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const COLOR_FUNCTION = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)$/i;
 const COLOR_VARIABLE = /^var\(--[\w-]+(?:\s*,[^()]*)?\)$/;
 const COLOR_NAME = /(?:^|[a-z])colou?r$/i;
 
-/** Whether text is a CSS colour a swatch can be painted with, or a token that names one. */
+/** Whether text is a CSS color a swatch can be painted with, or a token that names one. */
 export function isColorText(text: string): boolean {
   const value = text.trim();
   assert(value.length <= LIMITS.attrCharsMax, 'isColorText: value limit exceeded');
@@ -378,9 +439,9 @@ export function isColorText(text: string): boolean {
 }
 
 /**
- * A text prop that holds a colour: typed so by its Kind (`@format color`), or
- * named for one (`color`, `accentColour`) with a colour for its default. The
- * name alone is not enough — `color="primary"` is a word, not a colour.
+ * A text prop that holds a color: typed so by its Kind (`@format color`), or
+ * named for one (`color`, `accentColor`) with a color for its default. The
+ * name alone is not enough — `color="primary"` is a word, not a color.
  */
 export function isColorField(field: FieldDefinition): boolean {
   if (field.type !== 'string' && field.type !== 'other') {
@@ -398,6 +459,16 @@ export function propFieldActions(state: ReturnType<typeof usePropFieldModel>) {
   const { translate, setMenuPosition, onChange, setCustom, value, field, isSet, showExpr, required, resetPlan } = state;
   const reset = () => {
     setMenuPosition(undefined);
+    // The host's own Reset (a canvas field's frames keeping their own values) replaces clearing the field.
+    if (state.hostReset !== undefined) {
+      state.hostReset();
+      return;
+    }
+    // A preview's reset always removes what is set here, so what shows without it comes back.
+    if (state.policy === 'preview') {
+      onChange(undefined, true);
+      return;
+    }
     // Overridden values reset; a required prop gets its valid empty value instead of losing its attribute.
     if (resetPlan.kind === 'disabled') {
       return;
@@ -417,10 +488,12 @@ export function propFieldActions(state: ReturnType<typeof usePropFieldModel>) {
       return;
     }
     const code = value;
+    // Taken before the write, so the write is the one edit the notice explains (toastRelevance.ts).
+    const ticket = toastTicket();
     setCustom(false);
     onChange(decision.value, true);
     if (decision.kind === 'replace') {
-      reportBindingRemoved(translate, () => {
+      reportBindingRemoved(translate, ticket, () => {
         setCustom(true);
         onChange(code, true);
       });
@@ -428,8 +501,8 @@ export function propFieldActions(state: ReturnType<typeof usePropFieldModel>) {
   };
   const onLabelClick = (event: React.MouseEvent<HTMLSpanElement>) => {
     // A field switched to a value has something to offer even before anything
-    // is set: the way back to its control.
-    if (!isSet && !showExpr) {
+    // is set: the way back to its control; so has one whose host resets it.
+    if (!isSet && !showExpr && state.hostReset === undefined) {
       return;
     }
     if (event.altKey) {
@@ -441,7 +514,7 @@ export function propFieldActions(state: ReturnType<typeof usePropFieldModel>) {
   };
   // The label's context menu is the same menu, opened where the click was.
   const onLabelContextMenu = (event: React.MouseEvent<HTMLSpanElement>) => {
-    if (!isSet && !showExpr) {
+    if (!isSet && !showExpr && state.hostReset === undefined) {
       return;
     }
     event.preventDefault();
@@ -614,7 +687,7 @@ export function numberStepped(field: FieldDefinition, base: number, direction: 1
   return String(stepped);
 }
 
-/** A colour as the six-digit hex the platform picker takes, or undefined when it is not a hex colour. */
+/** A color as the six-digit hex the platform picker takes, or undefined when it is not a hex color. */
 export function hexOfColor(text: string): string | undefined {
   const match = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text.trim()) ?? undefined;
   const digits = match?.[1];

@@ -5,7 +5,7 @@ import Popup from '../../ui/Popup';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import SegmentPill from './components/SegmentPill';
-import { commitInPlace } from './model/commitInPlace';
+import { commitInPlace } from './model/commitStyleInPlace';
 import { ChevronIcon, MenuItem, tooltipArrowStyle } from './components/MenuParts';
 import { useCustomFocus, useDebouncedLive } from './model/fieldHooks';
 import { parseImportant } from './model/styleDisplay';
@@ -133,7 +133,8 @@ export type SegmentBarProps = {
 export function SegmentBar(props: SegmentBarProps) {
   const { prop, config, value, busy, onCommit, onLiveCommit, onClear } = props;
   const current = value.trim().toLowerCase() || config.fallback;
-  const customMode = !config.segments.some((segment) => segment.value === current);
+  // No value and no fallback (a code chip's create chip) is the bar with nothing selected.
+  const customMode = current !== '' && !config.segments.some((segment) => segment.value === current);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const { inputRef, requestFocus } = useCustomFocus({ customMode, busy });

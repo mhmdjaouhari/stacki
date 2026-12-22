@@ -30,6 +30,13 @@ logging charges. Existing installations preserve their configuration during Stud
 `"observability": { "enabled": false }` in their `studio/cloudflare/wrangler.jsonc` and redeploy
 to apply the same default. This does not change the account's Observability subscription.
 
+An idle container sleeps only when the Worker learns that a browser left before its answer came
+back (a closed tab or a reload while the editor loads). The template turns that on with the
+`enable_request_signal` compatibility flag. An installation made before Studio 1.4.30 keeps its own
+`studio/cloudflare/wrangler.jsonc`: add `"enable_request_signal"` to its `compatibility_flags`
+(or use a `compatibility_date` of 2026-11-17 or later) and redeploy, or the container can stay
+awake, and billed, around the clock.
+
 ### Interactive editing capacity
 
 Keep at least the template's one-vCPU capacity for a substantial Astro project with concurrent
@@ -138,6 +145,16 @@ npx wrangler secret put CONTAINER_TOKEN --config cloudflare/wrangler.jsonc
 
 Use independent cryptographically random values of at least 32 bytes for the final two secrets. The App private key may contain actual newlines or escaped `\n` sequences. Never put these credentials in the Astro site's public environment variables.
 
+### GitHub push webhook (optional)
+
+Without a webhook, Studio learns about a push when someone has it open or publishes. With one, a push to the published branch is taken in at once, also while nobody edits, so the next person starts on the current code. Studio takes it in only when the new commits touch no file with unsaved changes, the same rule it applies before every publish.
+
+1. Store a random secret only in the Worker: `npx wrangler secret put GITHUB_WEBHOOK_SECRET --config cloudflare/wrangler.jsonc` (at least 16 characters; 32 random bytes are a good choice). Without it, `/studio/webhook/github` answers 404.
+2. In the website repository, open Settings → Webhooks → Add webhook. Payload URL `https://example.com/studio/webhook/github`, content type `application/json`, the same secret, and only the push event.
+3. If Cloudflare Access guards the studio host, add a bypass for the path `/studio/webhook/github` only. A delivery carries no session; its `X-Hub-Signature-256` signature is its proof.
+
+The ping delivery answers 204. A push to another repository or branch, or a branch deletion, answers 202 and wakes nothing. One follow runs at a time; pushes that arrive during it make it run once more, never more.
+
 ## CMS connections
 
 Editors connect a site's Sanity project from the CMS panel's **Connect a CMS** row by pasting
@@ -195,13 +212,24 @@ name starts with `~` cannot be loaded from an app folder.
 
 ### Identities and project roles
 
-The Worker forwards the signed-in GitHub login as `x-studio-user`, and the container trusts
-it only alongside the container token. Project roles (`.stacki/roles.json`) name GitHub logins,
-and the container parses every forwarded login as a GitHub username (`parseGitHubLogin` in
-`shared/properties/projectRoles.ts`). A request without a valid GitHub login never gets a role,
-so every role-gated write is refused, even when no roles file exists. A deployment that issues
-its own sign-in names (for example from a custom handoff route) must forward a GitHub login;
-otherwise every role-gated write is refused. Carrying other identities is not supported yet.
+The Worker forwards every signed-in person as `x-studio-identity`, a provider-qualified identity
+(`github:octocat`, `access:a@b.com`, `google:a@b.com`, `oidc:…`, `passkey:client-acme`), with the
+same provider's aliases in `x-studio-aliases`; a GitHub person also keeps `x-studio-user`. The
+container trusts these headers only alongside the container token (`src/features/auth/requestPerson.ts`).
+Project roles (`.stacki/roles.json`) name members as qualified identities, and a bare name still
+means a GitHub login, so every existing file keeps working. A request without a valid identity never
+gets a role, so every role-gated write is refused, even when no roles file exists. Which providers
+exist and how they decide who may edit is in [auth-providers.md](auth-providers.md).
+
+A roles file in which no role lists any member is **unclaimed** (a framework can ship its role
+definitions that way without naming a real person). It grants exactly as no file does: everyone who
+may edit is admin, the default role restricts nobody, and `AUTH_BOOTSTRAP_ADMIN` stays the admin of
+the non-GitHub providers. The first admin added claims it; from then on it applies as usual. A file
+where another role lists a member while admin lists none is refused like any invalid file. Older
+Studio versions refuse an unclaimed file as invalid. Sign-in is unchanged (the same people get in as
+with no file), but every hosted write acts as the built-in Client role, the owner's included, so the
+file cannot be fixed from that Studio; update Studio before shipping one (docs/contracts.md,
+"Project roles", lists what each older host does).
 
 ## Local server configuration
 

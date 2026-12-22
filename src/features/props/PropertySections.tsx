@@ -18,12 +18,12 @@
 // - The default items: the very field an instance of the component edits the
 //   list with (PropField), with its `{}` toggle between the list and its code.
 
+import { ErrorToast } from '../../ui/ErrorToast';
 import { useRef, type ReactNode } from 'react';
 import { useTranslate } from '../../lib/i18n/useTranslate';
 import { ENGLISH_TRANSLATE } from '../../../shared/properties/i18n/englishTranslator';
 import type { MessageKey, Translator } from '../../../shared/properties/i18n/messageRef';
 import {
-  BracesIcon,
   CalendarIcon,
   DropletIcon,
   FieldNumberIcon,
@@ -60,6 +60,7 @@ import ListField from './ListField';
 import PropField from './PropField';
 import type { FieldDefinition } from './propRules';
 import './loopSettings.css';
+import { CodeBraceButton } from '../../ui/CodeBraceButton';
 
 export type { ListShape };
 
@@ -98,18 +99,7 @@ export function PropertyFlagsFields(props: PropertyFlags & { readonly onChange: 
 export function CodeTypeToggle(props: { readonly open: boolean; readonly onToggle: () => void }) {
   const translate = useTranslate();
   const action = props.open ? translate('props.sections.useControls') : translate('props.sections.editCodeType');
-  return (
-    <button
-      type="button"
-      className={`prop-expr-toggle property-code-toggle${props.open ? ' on' : ''}`}
-      aria-pressed={props.open}
-      aria-label={action}
-      title={action}
-      onClick={props.onToggle}
-    >
-      <BracesIcon size={12} />
-    </button>
-  );
+  return <CodeBraceButton className="property-code-toggle" label={action} pressed={props.open} onClick={props.onToggle} />;
 }
 
 /** The TypeScript written for the prop, in the highlighted code field. */
@@ -228,7 +218,7 @@ export function ItemFieldsEditor(props: ListShape & { readonly onChange: ShapeCh
     <div className="new-prop-settings property-item-fields" role="group" aria-label={translate('props.sections.itemFields')}>
       <div className="loop-bind-title">{translate('props.sections.itemFields')}</div>
       <ItemFieldRows shape={{ fields, itemsText }} parent={[]} heldKeys={heldKeys.current} onChange={onChange} />
-      {problem !== undefined && <div className="new-prop-note">{problem}</div>}
+      <ErrorToast message={problem} />
     </div>
   );
 }
@@ -314,7 +304,7 @@ function ItemFieldRow(props: Omit<RowsProps, 'parent'> & { readonly field: ItemF
           type="button"
           className="loop-settings-remove"
           aria-label={translate('props.sections.removeField')}
-          title={translate('ui.remove')}
+          data-tooltip={translate('ui.remove')}
           disabled={siblingCount <= 1}
           onClick={remove}
         >
@@ -341,20 +331,14 @@ function OptionChoices(props: { readonly field: Extract<ItemFieldDeclaration, { 
   return (
     <div className="property-nested-fields property-option-choices" role="group" aria-label={translate('props.sections.optionsOf', { name: props.field.name })}>
       <div className="property-nested-title">{translate('props.newProp.form.options')}</div>
-      <ListField
-        value={arrayText(items)}
-        itemsMin={2}
-        itemsMax={ITEM_FIELD_LIMITS.optionsMax}
-        valueCharsMax={ITEM_FIELD_LIMITS.optionsMax * ITEM_FIELD_LIMITS.optionCharsMax}
-        onChange={(text) => props.onChange(optionWords(text))}
-      />
+      <ListField value={arrayText(items)} itemsMin={2} onChange={(text) => props.onChange(optionWords(text))} />
     </div>
   );
 }
 
 // The words of a list of words, as typed.
 function optionWords(text: string): readonly string[] {
-  return (arrayItems(text) ?? []).map((item) => item.text ?? '').slice(0, ITEM_FIELD_LIMITS.optionsMax);
+  return (arrayItems(text) ?? []).map((item) => item.text ?? '');
 }
 
 /**

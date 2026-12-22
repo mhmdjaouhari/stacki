@@ -22,6 +22,8 @@
      their own pair; the track is always transparent. */
   --scrollbar-thumb: rgba(255, 255, 255, 0.12);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.2);
+  /* The bar's thickness: the room a one-row sideways scroller keeps under its line (embedEditor.css). */
+  --scrollbar-size: 8px;
   /* Text, high to low emphasis. Each step clears WCAG AA (4.5:1) on the panel,
      the canvas, and the #232323 popovers with a hover or input fill on them:
      #666 was 2.4:1 on a popover's section fill, too faint to read. Pinned by
@@ -56,11 +58,34 @@
   --collection-purple: #c4afff;
   /* Flow purple: loops and conditionals (if, else) are one family, as everywhere else in the app (the insert
      palette, the linked bars, the conditional chip), told apart by icon, not hue. The soft fill is a selected
-     row; a subtree block mixes the solid colour at --subtree-tint. */
+     row; a subtree block mixes the solid color at --subtree-tint. */
   --flow-purple: #c4afff;
   --flow-purple-soft: rgba(146, 116, 255, 0.32);
   --red: #ff453a;
+  /* A field whose value has an issue (fieldIssue.css): its label and mark in the danger red, which reads at 5.5:1 on
+     --bg-panel and 5.2:1 on --bg (WCAG AA for text is 4.5:1), and the soft fill only the mark takes while pointed at. */
+  --danger-text: var(--red);
+  --danger-soft: rgba(255, 69, 58, 0.16);
   --amber: #ffd60a;
+  /* What git says happened to a file: VS Code's dark colors, shared by the Files panel's marks (files.css) and the Git
+     panel's file badges. Its deleted red is lightened a step to stay readable on a selected row. */
+  --git-modified: #e2c08d;
+  --git-added: #81b88b;
+  --git-untracked: #73c991;
+  --git-renamed: #73c991;
+  --git-deleted: #e8735c;
+  --git-conflicted: #ff8589;
+  --git-ignored: #8c8c8c;
+  /* File-type icons, one color per type, after VS Code's: each reads on a panel and on a selected row. */
+  --file-astro: #ff5d01;
+  --file-blue: #4a9fe0;
+  --file-cyan: #53c1de;
+  --file-green: #8dc149;
+  --file-grey: #9aa7b0;
+  --file-orange: #f08d49;
+  --file-purple: #b08ce0;
+  --file-red: #e5645c;
+  --file-yellow: #d9cb4a;
   --orange: #ff9f0a;
   --radius: 8px;
   --font: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
@@ -116,10 +141,10 @@ body {
    92px, not 80: the back button's hover fill reaches 6px left of its icon
    (.project-back's margin), and at 80 the button sat against the green light. */
 html[data-platform='darwin'] .titlebar {
-  padding-left: calc(92px / var(--window-zoom, 1));
+  padding-left: calc(92px / var(--window-zoom, 1)); /* physical: macOS traffic lights stay top-left */
 }
 html[data-platform='win32'] .titlebar {
-  padding-right: 148px;
+  padding-right: 148px; /* physical: Windows caption buttons stay top-right */
 }
 .titlebar > * {
   -webkit-app-region: no-drag;
@@ -140,7 +165,7 @@ html[data-platform='win32'] .titlebar {
   min-width: 0;
   max-width: 260px;
   padding: 4px 6px;
-  margin-left: -6px;
+  margin-inline-start: -6px;
   background: transparent;
   -webkit-app-region: no-drag;
 }
@@ -188,12 +213,14 @@ html[data-platform='win32'] .titlebar {
   border-radius: 6px;
 }
 .titlebar .url-bar .url-reload {
-  left: 2px;
+  inset-inline-start: 2px;
 }
 .titlebar .url-bar .url-open {
-  right: 2px;
+  inset-inline-end: 2px;
 }
 .titlebar .url {
+  /* An address is code: it reads left to right whatever the interface language. */
+  direction: ltr;
   flex: 1;
   min-width: 0;
   font-size: 11px;
@@ -204,7 +231,7 @@ html[data-platform='win32'] .titlebar {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
+  text-align: start;
   font-weight: 450;
 }
 
@@ -212,14 +239,17 @@ html[data-platform='win32'] .titlebar {
    starts at once, creeps while the canvas loads, runs to the end and fades. Reduced motion gets it static. */
 .titlebar .url-bar .page-load-line {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  inset-inline: 8px;
   bottom: 0;
   height: 2px;
   border-radius: 2px;
   background: var(--accent);
   transform-origin: left center;
   pointer-events: none;
+}
+/* The line grows from the start of the address bar, so it grows from the right in a right-to-left interface. */
+:root[dir='rtl'] .titlebar .url-bar .page-load-line {
+  transform-origin: right center; /* physical: mirrors the left origin above */
 }
 .titlebar .url-bar .page-load-line.is-loading {
   animation: page-load-creep 12s cubic-bezier(0.1, 0.6, 0.2, 1) forwards;
@@ -269,7 +299,7 @@ html[data-platform='win32'] .titlebar {
 /* Editing a component: the switcher becomes a way back out, in the same
    green the navigator and canvas use for components. */
 /* Same green as a selected component row in the Navigator, so "inside a
-   component" reads as one colour across the app. */
+   component" reads as one color across the app. */
 .page-switch-btn.comp-back {
   background: var(--component-green-soft);
   color: var(--component-green);
@@ -367,7 +397,7 @@ html[data-platform='win32'] .titlebar {
 }
 .page-menu-route {
   flex: 1;
-  text-align: right;
+  text-align: end;
   color: var(--text-faint);
   font-size: 10.5px;
   overflow: hidden;
@@ -461,6 +491,11 @@ html[data-platform='win32'] .titlebar {
   line-height: 1.55;
   color: var(--text-dim);
   white-space: pre-line;
+}
+.confirm-body .paste-changes {
+  max-height: 50vh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .confirm-body strong {
   color: var(--text);
@@ -564,7 +599,7 @@ html[data-platform='win32'] .titlebar {
   flex: 1;
 }
 .conflict-files {
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   overflow-y: auto;
   scrollbar-gutter: stable;
   padding: 12px 8px;
@@ -579,7 +614,7 @@ html[data-platform='win32'] .titlebar {
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   width: 100%;
-  text-align: left;
+  text-align: start;
   padding: 10px;
   border: none;
   border-radius: 6px;
@@ -590,6 +625,10 @@ html[data-platform='win32'] .titlebar {
 }
 .conflict-file-row.on {
   background: var(--accent-soft);
+}
+.conflict-file-name .file-type-icon {
+  margin-inline-end: 6px;
+  vertical-align: text-bottom;
 }
 .conflict-file-name {
   font-size: 12px;
@@ -729,7 +768,7 @@ html[data-platform='win32'] .titlebar {
 }
 .merge-source-option > button {
   width: 100%;
-  text-align: left;
+  text-align: start;
   border-radius: 0;
 }
 .merge-choice {
@@ -826,7 +865,7 @@ html[data-platform='win32'] .titlebar {
     display: flex;
     gap: 6px;
     padding: 6px;
-    border-right: none;
+    border-inline-end: none;
     border-bottom: 1px solid var(--border);
     max-height: 90px;
   }
@@ -1112,16 +1151,15 @@ html[data-platform='win32'] .titlebar {
   color: var(--text-faint);
 }
 .list-field-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
   height: 30px;
-  padding: 0 6px 0 4px;
+  padding-block: 0;
+  padding-inline: 4px 6px;
   font-size: 12px;
   min-width: 0;
-  /* The line a drop would land on is drawn on the row itself, so a list that
-     scrolls cannot leave one behind. */
-  box-shadow: none;
 }
 .list-field-row + .list-field-row {
   border-top: 1px solid var(--border);
@@ -1132,11 +1170,29 @@ html[data-platform='win32'] .titlebar {
 .list-field-row.is-dragging {
   opacity: 0.4;
 }
-.list-field-row.is-before {
-  box-shadow: inset 0 1px 0 0 var(--accent);
+/* Where a dragged row would land, in every reorderable list (DropLine.tsx DropGap): the Navigator's insertion line
+   (.drop-indicator) in a zero-height gap on the row's top or bottom edge, starting where the row starts, so a nested
+   list's line is indented with it. Inside the row, a list that scrolls cannot leave one behind, and the row's own
+   fill, border and size never change. A list field's first row's top and last row's bottom hold the line one pixel
+   in, so the list's rounded clip never cuts it. */
+.drop-gap {
+  position: absolute;
+  inset-inline: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 2;
 }
-.list-field-row.is-after {
-  box-shadow: inset 0 -1px 0 0 var(--accent);
+.drop-gap.is-before {
+  top: 0;
+}
+.drop-gap.is-after {
+  bottom: 0;
+}
+.list-field-row:first-child > .drop-gap.is-before {
+  top: 1px;
+}
+.list-field-row:last-child > .drop-gap.is-after {
+  bottom: 1px;
 }
 .list-field-grip {
   display: flex;
@@ -1164,7 +1220,7 @@ html[data-platform='win32'] .titlebar {
   align-items: center;
   justify-content: center;
   width: 14px;
-  margin-right: 8px;
+  margin-inline-end: 8px;
   vertical-align: middle;
   color: var(--text-dim);
 }
@@ -1179,7 +1235,7 @@ html[data-platform='win32'] .titlebar {
   padding: 0 4px;
   height: 100%;
   justify-content: flex-start;
-  text-align: left;
+  text-align: start;
   color: var(--text);
   font-size: 12px;
   overflow: hidden;
@@ -1190,7 +1246,7 @@ html[data-platform='win32'] .titlebar {
 }
 /* Written through the row so it outweighs the base `button:hover` — which is a
    type selector plus two pseudo-classes, and beats a lone class. Without that,
-   hovering a row filled the label with the pressed-button colour: a pill inside
+   hovering a row filled the label with the pressed-button color: a pill inside
    the row, offset from it, reading as a control inside a control. */
 .list-field-row .list-field-text:hover {
   background: none;
@@ -1220,11 +1276,6 @@ html[data-platform='win32'] .titlebar {
   flex-direction: column;
   gap: 5px;
   margin: 0;
-}
-.list-item-note {
-  margin-top: -8px;
-  color: var(--text-dim);
-  font-size: 11px;
 }
 /* The component's own items, shown while the instance sets none. */
 .list-field.is-fallback .list-field-text {
@@ -1261,7 +1312,7 @@ html[data-platform='win32'] .titlebar {
   border-top: 1px solid var(--border);
   color: var(--text-dim);
   font-size: 12px;
-  text-align: left;
+  text-align: start;
 }
 .list-field-row:first-child + .list-field-add,
 .list-field-empty + .list-field-add {
@@ -1301,9 +1352,9 @@ html[data-platform='win32'] .titlebar {
 .list-field-items.is-scrolling + .list-field-add::before {
   content: '';
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 100%;
-  left: 0;
+  inset-inline-start: 0;
   height: 14px;
   background: linear-gradient(to bottom, transparent, var(--list-field-bg));
   pointer-events: none;
@@ -1337,7 +1388,8 @@ html[data-platform='win32'] .titlebar {
 }
 .attr-asset .af-mode {
   position: static;
-  margin: 0 0 6px auto;
+  margin-block: 0 6px;
+  margin-inline: auto 0;
   width: fit-content;
 }
 
@@ -1366,8 +1418,10 @@ html[data-platform='win32'] .titlebar {
   position: relative;
   flex: 1;
   min-width: 0;
-  padding: 9px 0 0 9px;
-  margin: -9px 0 0 -9px;
+  padding-block: 9px 0;
+  padding-inline: 9px 0;
+  margin-block: -9px 0;
+  margin-inline: -9px 0;
 }
 /* Anchored by its centre and grown with a transform, so hovering it SCALES rather
    than moving it: the shared rule resizes the box and shifts left/bottom to keep it
@@ -1376,7 +1430,7 @@ html[data-platform='win32'] .titlebar {
 .attr-value-field > .bind-handle:hover:not(:disabled),
 .attr-value-field > .bind-handle.on {
   top: 9px;
-  left: 9px;
+  inset-inline-start: 9px;
   bottom: auto;
   width: 12px;
   height: 12px;
@@ -1422,7 +1476,7 @@ html[data-platform='win32'] .titlebar {
   flex-basis: 100%;
 }
 .attr-editor-row:has(> .attr-value-field .cm-editor) > .attr-expand-toggle {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .attr-editor-row > .attr-asset-toggle,
 .attr-editor-row > .attr-expand-toggle {
@@ -1591,9 +1645,6 @@ html[data-platform='win32'] .titlebar {
 .var-src .var-src-code .cm-content {
   max-width: none;
 }
-.var-src > .prop-field-note {
-  margin: 0;
-}
 
 /* Insert palette (⌘F / ⌘E / ⌘K) */
 .insert-overlay {
@@ -1657,7 +1708,7 @@ html[data-platform='win32'] .titlebar {
   z-index: 0;
   top: var(--insert-tabs-pad);
   bottom: var(--insert-tabs-pad);
-  left: 0;
+  left: 0; /* physical: moved by measured physical offsets */
   width: 0;
   border-radius: 7px;
   background: var(--bg-active);
@@ -1746,8 +1797,14 @@ html[data-platform='win32'] .titlebar {
   align-content: start;
   align-items: start;
 }
-.insert-results-grid > .props-empty {
+.insert-results-grid > .props-empty,
+.insert-results-grid > .insert-sentinel {
   grid-column: 1 / -1;
+}
+/* The mark after the last drawn result that brings the next batch (src/ui/growingSlice.ts): it takes no room. */
+.insert-sentinel {
+  height: 1px;
+  margin-top: -1px;
 }
 .insert-pills {
   display: flex;
@@ -1839,7 +1896,7 @@ html[data-platform='win32'] .titlebar {
 }
 /* Who made the app, at the row's right end: a small round picture and "by <login>", muted. */
 .insert-app-byline {
-  margin-left: auto;
+  margin-inline-start: auto;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1923,7 +1980,7 @@ html[data-platform='win32'] .titlebar {
 .insert-card-foot .insert-card-folder {
   flex: 0 100000 auto;
   min-width: 0;
-  margin-left: -4px;
+  margin-inline-start: -4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1934,7 +1991,7 @@ html[data-platform='win32'] .titlebar {
   flex-shrink: 0;
 }
 .insert-item-uses {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: 11.5px;
   color: var(--text-faint);
 }
@@ -1947,7 +2004,6 @@ html[data-platform='win32'] .titlebar {
   position: relative;
   overflow: hidden;
   background: var(--bg-panel-2);
-  border: 1px solid var(--border);
   border-radius: 8px;
 }
 .insert-surface-card {
@@ -1964,10 +2020,33 @@ html[data-platform='win32'] .titlebar {
   box-shadow: inset 0 0 0 2px var(--text);
   pointer-events: none;
 }
+/* The card's background: the component's page (or band) color once known, else the surface's own. It never flashes
+   another color first; a first color change eases with the component's fade. */
 .insert-snapshot {
   position: absolute;
   inset: 0;
-  background: #f2f2f2;
+  transition: background-color 0.18s ease-out;
+}
+/* The live component: the card's own frame of the dev server, fitted like the picture. It takes the pointer, so a
+   hover style works; the page inside refuses clicks and reports them, and the card inserts. Unseen until it answers. */
+.insert-live {
+  position: absolute;
+  left: 0; /* physical: scaled frame from top-left origin */
+  top: 0;
+  transform-origin: 0 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.insert-snapshot[data-live='true'] .insert-live {
+  opacity: 1;
+  pointer-events: auto;
+}
+.insert-snapshot[data-live='true'][data-fade='true'] .insert-live {
+  transition: opacity 0.18s ease-out;
+}
+.insert-live-frame {
+  display: block;
+  background: transparent;
 }
 /* The rendered component, cut to its own box and fitted into the tile (previewSnapshot.ts fitSnapshot). */
 .insert-snapshot-clip {
@@ -1977,7 +2056,7 @@ html[data-platform='win32'] .titlebar {
 /* A picture: the pointer passes through to the card, which highlights and inserts. */
 .insert-snapshot-frame {
   position: absolute;
-  left: 0;
+  left: 0; /* physical: scaled snapshot from top-left origin */
   top: 0;
   border: none;
   background: transparent;
@@ -1989,26 +2068,12 @@ html[data-platform='win32'] .titlebar {
   opacity: 1;
   transition: opacity 0.18s ease-out;
 }
-/* The tile before its picture exists: the tile's own size, so the picture replaces it without anything moving. */
-.insert-skeleton {
+/* The card while its component loads: nothing drawn, only the card's steady background; it names the wait for a
+   screen reader. */
+.insert-pending {
   position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, var(--bg-panel-2) 30%, var(--bg-hover) 50%, var(--bg-panel-2) 70%);
-  background-size: 300% 100%;
-  animation: insert-skeleton 1.6s ease-in-out infinite;
-}
-@keyframes insert-skeleton {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: 0 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .insert-skeleton {
-    animation: none;
-  }
+  pointer-events: none;
 }
 .insert-surface-retry {
   margin-top: 2px;
@@ -2034,6 +2099,17 @@ html[data-platform='win32'] .titlebar {
   color: var(--text-faint);
   font-size: 11.5px;
 }
+/* The reason a tile has no picture, in at most three lines: the whole of it is the tile's tooltip. */
+.insert-surface-note-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-width: 100%;
+  padding-inline: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .insert-footer {
   display: flex;
   justify-content: flex-end;
@@ -2055,7 +2131,8 @@ html[data-platform='win32'] .titlebar {
   display: flex;
   align-items: center;
   gap: 1px;
-  padding: 0 12px 6px 6px;
+  padding-block: 0 6px;
+  padding-inline: 6px 12px;
   flex-shrink: 0;
   min-width: 0;
   flex-wrap: wrap;
@@ -2072,7 +2149,7 @@ html[data-platform='win32'] .titlebar {
   background: rgba(0, 153, 255, 0.05);
 }
 .panel-body.asset-body {
-  padding-left: 12px;
+  padding-inline-start: 12px;
 }
 .asset-folder {
   display: flex;
@@ -2106,7 +2183,7 @@ html[data-platform='win32'] .titlebar {
   white-space: nowrap;
 }
 .asset-folder .crumb-sep {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .asset-folder input {
   height: 24px;
@@ -2162,7 +2239,7 @@ html[data-platform='win32'] .titlebar {
 .asset-badge {
   position: absolute;
   bottom: 4px;
-  right: 5px;
+  inset-inline-end: 5px;
   font-size: 8px;
   line-height: 1;
   padding: 3px 4px;
@@ -2189,15 +2266,15 @@ html[data-platform='win32'] .titlebar {
   white-space: nowrap;
 }
 
-/* A node that renders nothing keeps its label colour (it's a real node in the
+/* A node that renders nothing keeps its label color (it's a real node in the
    file, not disabled); its dashed-frame mark rides the right edge. The slashed
    eye is only for an element the page reports as display:none. */
 /* The markers at the end of a navigator row: renders nothing, display:none,
    pointer-events:none. More than one can be true at once (a hidden element that
    is also inert), so they sit in a row with a gap rather than one slot. */
 .node-empty {
-  margin-left: auto;
-  padding-left: 6px;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2262,8 +2339,7 @@ html[data-platform='win32'] .titlebar {
 .asset-items-window {
   position: absolute;
   top: 0;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   display: grid;
 }
 .asset-items .asset-tile {
@@ -2408,7 +2484,7 @@ html[data-platform='win32'] .titlebar {
 .asset-items-list .asset-tile-menu,
 .asset-items-compact .asset-tile-menu {
   top: 50%;
-  right: 6px;
+  inset-inline-end: 6px;
   transform: translateY(-50%);
 }
 .asset-items-list .asset-selectable,
@@ -2418,7 +2494,7 @@ html[data-platform='win32'] .titlebar {
 .asset-items-list .asset-select,
 .asset-items-compact .asset-select {
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
 }
 /* Pinned under the files: the sort on the left, the view on the right, on the panel's raised fill. */
 .asset-footer {
@@ -2427,7 +2503,8 @@ html[data-platform='win32'] .titlebar {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 8px 4px 6px;
+  padding-block: 4px;
+  padding-inline: 6px 8px;
   background: var(--bg-panel-2);
 }
 .asset-footer button {
@@ -2471,12 +2548,12 @@ html[data-platform='win32'] .titlebar {
 }
 .props-field > .asset-field > .af-mode {
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
 }
 .af-mode {
   position: absolute;
   top: -24px;
-  right: 0;
+  inset-inline-end: 0;
   display: flex;
   gap: 1px;
   background: var(--bg-input);
@@ -2505,8 +2582,8 @@ html[data-platform='win32'] .titlebar {
   gap: 10px;
   align-items: center;
   padding: 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: 6px;
+  background: var(--bg-input);
 }
 .af-thumb {
   width: 56px;
@@ -2583,7 +2660,8 @@ html[data-platform='win32'] .titlebar {
   align-items: center;
   gap: 8px;
   height: 36px;
-  padding: 0 8px 0 12px;
+  padding-block: 0;
+  padding-inline: 12px 8px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
   cursor: grab;
@@ -2597,6 +2675,19 @@ html[data-platform='win32'] .titlebar {
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
+}
+/* "2 of 3" and previous/next, when the window was opened at one of several places in its file (CodeSpotStepper.tsx). */
+.code-window-spots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: default;
+}
+.code-window-spots-position {
+  padding-inline-end: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
 }
 .code-window-body {
   flex: 1;
@@ -2667,7 +2758,7 @@ html[data-platform='win32'] .titlebar {
   min-height: 0;
   overflow: hidden;
   background: var(--bg-panel);
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2678,6 +2769,7 @@ html[data-platform='win32'] .titlebar {
   user-select: none;
 }
 .rail-btn {
+  position: relative;
   touch-action: none;
   width: 32px;
   height: 32px;
@@ -2686,6 +2778,27 @@ html[data-platform='win32'] .titlebar {
   background: transparent;
   border-radius: 8px;
   color: var(--text-dim);
+}
+/* A tab with something waiting (an app update, a reminder to commit): a small accent dot in its corner. A count is the
+   Apps tab's own pill (.apps-rail-count, apps.css), which the dot then sits below. */
+.rail-badge {
+  position: absolute;
+  top: 5px;
+  inset-inline-end: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+/* The Git tab's dot while changes only wait (commitReminderDot.ts, Desktop and Studio): grey and a size smaller, so the
+   accent dot it turns into when the reminder to commit is due reads as a change without color too. */
+.rail-badge.is-pending {
+  top: 6px;
+  inset-inline-end: 6px;
+  width: 5px;
+  height: 5px;
+  background: var(--text-faint);
 }
 /* The line between the panels and the apps a role pinned (railOverflow.ts counts its height). */
 .rail-separator {
@@ -2726,7 +2839,7 @@ html[data-platform='win32'] .titlebar {
 }
 .rail-ghost {
   position: fixed;
-  left: 0;
+  left: 0; /* physical: follows pointer screen coordinates */
   top: 0;
   z-index: 700;
   width: 32px;
@@ -2743,9 +2856,22 @@ html[data-platform='win32'] .titlebar {
 .rail-ghost[data-outside='true'] {
   opacity: 0.5;
 }
+/* Valid drop targets while a drag is on (railDrag.ts), shown by fills, never outlines: the Settings button while a
+   movable button is dragged (stronger while the pointer is on it, where a drop puts the button inside Settings),
+   and the rail's column while a Settings row is dragged out toward it. */
+.rail[data-drop-ready='true'] {
+  background: var(--bg-hover);
+}
+.rail-btn[data-drop-ready='true'] {
+  background: var(--bg-hover);
+}
+.rail-btn[data-drop-target='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .rail-drop-line {
   position: absolute;
-  left: 6px;
+  inset-inline-start: 6px;
   width: 32px;
   height: 2px;
   border-radius: 1px;
@@ -2817,10 +2943,14 @@ html[data-platform='win32'] .titlebar {
   white-space: nowrap;
   pointer-events: none;
 }
+/* Mirrored, the tip opens to the rail's left: LeftRail anchors it at the rail's left edge and it is drawn leftwards from there. */
+:root[dir='rtl'] .rail-tooltip:not(.below) {
+  transform: translate(-100%, -50%);
+}
 .rail-tooltip::before {
   content: '';
   position: absolute;
-  left: -4px;
+  inset-inline-start: -4px;
   top: 50%;
   width: 10px;
   height: 10px;
@@ -2828,20 +2958,77 @@ html[data-platform='win32'] .titlebar {
   border-radius: 2px;
   background: inherit;
 }
+/* The key that does the same, after the words. */
+.rail-tooltip-shortcut {
+  margin-inline-start: 6px;
+  opacity: 0.6;
+}
+/* A tip with a second sentence (the Git tab's note on what its dot means): it wraps, within the window. */
+.rail-tooltip-noted {
+  display: block;
+  max-width: min(260px, calc(100vw - 16px));
+  white-space: normal;
+  line-height: 1.45;
+}
+.rail-tooltip-note {
+  display: block;
+  margin-block-start: 2px;
+  font-weight: 400;
+  opacity: 0.75;
+}
 /* Variant shown below its anchor (arrow points up, centered). */
 .rail-tooltip.below {
   transform: translateX(-50%);
 }
 .rail-tooltip.below::before {
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   top: -4px;
   transform: translateX(-50%) rotate(45deg);
+}
+
+/* A fitted tip (FittedTooltip) is placed by script at its exact left and top, so no centring transform; its arrow sits on the
+   edge facing the control, at the control's centre (--tip-arrow). Physical sides: the side is measured on screen. */
+.rail-tooltip.rail-tooltip[data-fitted] {
+  transform: none;
+  /* A short label stays on one line; a sentence wraps at a reading width instead of running across the window
+     (an unwrapped tip once measured 1900px). Never wider than the window less the margin kept on both sides (fitTooltip). */
+  max-width: min(20rem, calc(100vw - 16px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rail-tooltip[data-fitted][data-side='below']::before,
+.rail-tooltip[data-fitted][data-side='above']::before {
+  left: var(--tip-arrow, 50%); /* physical: placed by script from measured screen coordinates (FittedTooltip) */
+  right: auto; /* physical: placed by script from measured screen coordinates (FittedTooltip) */
+  transform: translateX(-50%) rotate(45deg);
+}
+.rail-tooltip[data-fitted][data-side='below']::before {
+  top: -4px;
+  bottom: auto;
+}
+.rail-tooltip[data-fitted][data-side='above']::before {
+  top: auto;
+  bottom: -4px;
+}
+.rail-tooltip[data-fitted][data-side='right']::before,
+.rail-tooltip[data-fitted][data-side='left']::before {
+  top: var(--tip-arrow, 50%);
+  bottom: auto;
+  transform: translateY(-50%) rotate(45deg);
+}
+.rail-tooltip[data-fitted][data-side='right']::before {
+  left: -4px; /* physical: placed by script from measured screen coordinates (FittedTooltip) */
+  right: auto; /* physical: placed by script from measured screen coordinates (FittedTooltip) */
+}
+.rail-tooltip[data-fitted][data-side='left']::before {
+  left: auto; /* physical: placed by script from measured screen coordinates (FittedTooltip) */
+  right: -4px; /* physical: placed by script from measured screen coordinates (FittedTooltip) */
 }
 
 .panel {
   position: relative;
   background: var(--bg-panel);
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -2857,8 +3044,8 @@ html[data-platform='win32'] .titlebar {
 .panel.right {
   width: 322px;
   flex-shrink: 0;
-  border-right: none;
-  border-left: 1px solid var(--border);
+  border-inline-end: none;
+  border-inline-start: 1px solid var(--border);
 }
 
 .panel-resize {
@@ -2872,10 +3059,10 @@ html[data-platform='win32'] .titlebar {
   user-select: none;
 }
 .panel.left > .panel-resize {
-  right: -4px;
+  inset-inline-end: -4px;
 }
 .panel.right > .panel-resize {
-  left: -4px;
+  inset-inline-start: -4px;
 }
 .panel-resize::before {
   content: '';
@@ -2907,11 +3094,11 @@ html[data-platform='win32'] .titlebar {
   flex-shrink: 0;
 }
 .code-panel-lines {
-  margin-left: 6px;
+  margin-inline-start: 6px;
 }
 .code-panel-path {
   min-width: 0;
-  margin-left: auto;
+  margin-left: auto; /* physical: own direction is rtl */
   overflow: hidden;
   color: var(--text-faint);
   font-family: var(--mono);
@@ -2921,7 +3108,12 @@ html[data-platform='win32'] .titlebar {
   /* Cut from the start so the file name stays visible; the <bdi dir="ltr"> inside keeps
      the path's own order (a leading "/" or "." would otherwise move to the far end). */
   direction: rtl;
-  text-align: left;
+  text-align: left; /* physical: rtl ellipsis trick on path */
+}
+/* The path's own direction is rtl for the front ellipsis, so its push to the row's end is set per interface direction. */
+:root[dir='rtl'] .code-panel-path {
+  margin-left: 0; /* physical: own direction is rtl */
+  margin-right: auto; /* physical: own direction is rtl */
 }
 .code-panel-lines {
   flex-shrink: 0;
@@ -2932,6 +3124,18 @@ html[data-platform='win32'] .titlebar {
   font-family: var(--mono);
   font-size: 10px;
 }
+/* "Add to chat", beside the lines it adds: a small quiet button that keeps its size as the path gives way. */
+.code-panel-add {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-inline-start: 4px;
+  padding: 0;
+}
+/* The point the editor's right-click menu opens from. */
 .code-panel-editor,
 .code-panel-editor .cm-host,
 .code-panel-editor .cm-editor {
@@ -3056,7 +3260,7 @@ html[data-platform='win32'] .titlebar {
 .list-item .page-list-copy {
   flex: 1;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 .list-item .page-list-copy .label,
 .list-item .page-list-copy .sub {
@@ -3097,7 +3301,7 @@ html[data-platform='win32'] .titlebar {
   color: var(--red);
   background: var(--bg-hover);
 }
-/* Red is the delete's colour alone: rename and the settings gear stay neutral, a fill only, hovered, focused or pressed. */
+/* Red is the delete's color alone: rename and the settings gear stay neutral, a fill only, hovered, focused or pressed. */
 .list-item .row-action.rename-action:hover,
 .list-item .row-action.settings-action:hover,
 .list-item .row-action.settings-action:focus-visible {
@@ -3112,7 +3316,7 @@ html[data-platform='win32'] .titlebar {
 }
 
 /* A generated route, not an authored page — see isCollectionRoute. Stated for
-   hover and active too, which otherwise recolour the row. */
+   hover and active too, which otherwise recolor the row. */
 .list-item.collection .icon,
 .list-item.collection:hover .icon,
 .list-item.collection.active .icon,
@@ -3129,9 +3333,9 @@ html[data-platform='win32'] .titlebar {
   border-radius: 8px;
 }
 .list-item .folder-count {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex-shrink: 0;
-  padding-right: 2px;
+  padding-inline-end: 2px;
 }
 .rename-input,
 .rename-input:hover,
@@ -3156,9 +3360,9 @@ html[data-platform='win32'] .titlebar {
    of their layout width, so those are widened by 1/0.75 to land back at exactly
    the panel width. Sheets without zoom take the width as-is. */
 body > .embed-editor_bg-modal-backdrop {
-  left: var(--style-panel-left, 0);
+  left: var(--style-panel-left, 0); /* physical: bound to measured panel box */
   top: var(--style-panel-top, 0);
-  right: auto;
+  right: auto; /* physical: bound to measured panel box */
   bottom: auto;
   width: var(--style-panel-width, 100vw);
   height: var(--style-panel-height, 100dvh);
@@ -3181,9 +3385,9 @@ body > .embed-editor_bg-modal-backdrop > .embed-editor_grid-modal {
    the app's layout with it. Framed popups get the whole window to sit in, and
    place themselves inside it. */
 body > .embed-editor_bg-modal-backdrop.is-framed {
-  left: 0;
+  left: 0; /* physical: framed in window coordinates */
   top: 0;
-  right: 0;
+  right: 0; /* physical: framed in window coordinates */
   bottom: 0;
   width: auto;
   height: auto;
@@ -3267,7 +3471,7 @@ body > .embed-editor_provenance {
   flex-direction: column;
   isolation: isolate;
 }
-/* While a popup is open the panel under it doesn't scroll: a menu or a colour
+/* While a popup is open the panel under it doesn't scroll: a menu or a color
    picker is positioned against its anchor at the moment it opens, so scrolling
    the field out from under it leaves the two in different places. The gutter
    below is `stable`, so losing the scrollbar costs no layout — the panel simply
@@ -3373,7 +3577,7 @@ body > .embed-editor_provenance {
 }
 
 /* A prop's value as a field you type in, with the data in it shown as chips.
-   Sized and coloured as an input because that is what it is — the chips are
+   Sized and colored as an input because that is what it is — the chips are
    the same purple the content editor gives an {expression}, so "this comes
    from data" reads the same wherever it appears. */
 .bind-row {
@@ -3449,7 +3653,8 @@ body > .embed-editor_provenance {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 6px 5px 4px;
+  padding-block: 5px;
+  padding-inline: 4px 6px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -3474,8 +3679,8 @@ body > .embed-editor_provenance {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-left: auto;
-  padding-left: 8px;
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
   flex: none;
 }
 .dp-item-nav .dp-step {
@@ -3486,6 +3691,42 @@ body > .embed-editor_provenance {
 /* The row under it is already lit, so the arrow's own hover is a step brighter. */
 .dp-item-nav .dp-step:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.12);
+}
+/* The words naming the item a pager shows ("Dogs"): its own row is not drawn, so it is said beside the number. */
+.dp-item-label {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+/* Only matching, at the end of the search row: small words and the app's switch. */
+.dp-only-matching {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+.dp-only-matching-label {
+  color: var(--text-faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: default;
+}
+/* Nothing the field takes: one muted line, its way back to everything at its end. */
+.dp-empty-fit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dp-empty-action {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-active);
+  color: var(--text);
+  font-size: 10.5px;
 }
 .dp-item-count {
   font-size: 10px;
@@ -3546,7 +3787,8 @@ body > .embed-editor_provenance {
   align-items: center;
   gap: 4px;
   min-height: 28px;
-  padding: 0 8px 0 6px;
+  padding-block: 0;
+  padding-inline: 6px 8px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 11.5px;
@@ -3564,12 +3806,12 @@ body > .embed-editor_provenance {
   background: rgba(146, 116, 255, 0.12);
 }
 .dp-row.selected:has(+ .dp-row.selected) {
-  border-bottom-right-radius: 0;
-  border-bottom-left-radius: 0;
+  border-end-end-radius: 0;
+  border-end-start-radius: 0;
 }
 .dp-row.selected + .dp-row.selected {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
 }
 .dp-row.selected .dp-key {
   color: var(--collection-purple);
@@ -3577,7 +3819,7 @@ body > .embed-editor_provenance {
 .dp-row.selected:hover {
   background: rgba(146, 116, 255, 0.2);
 }
-/* Under the pointer the row only brightens: every column keeps its colour,
+/* Under the pointer the row only brightens: every column keeps its color,
    so a dim count or value stays as readable as the name beside it. */
 .dp-row:hover .dp-key,
 .dp-row:hover .dp-twist {
@@ -3608,7 +3850,7 @@ body > .embed-editor_provenance {
   display: inline-flex;
   flex: 0 0 11px;
   justify-content: flex-end;
-  margin-left: 4px;
+  margin-inline-start: 4px;
 }
 /* A name with a short reason under it: why a choice reads as it does. */
 .dp-key-stack {
@@ -3628,10 +3870,12 @@ body > .embed-editor_provenance {
   color: var(--text-faint);
   font-size: 10.5px;
 }
-/* A choice that cannot work here: still read, never picked. */
+/* A choice that cannot work here: still read, never picked. Greyed as a disabled
+   menu item is (button:disabled, controls.css), name, icon and value alike, so it
+   reads as unavailable at a glance beside the rows that can be picked. */
 .dp-row.disabled {
   cursor: default;
-  opacity: 0.55;
+  opacity: 0.4;
 }
 .dp-row.disabled:hover {
   background: transparent;
@@ -3676,8 +3920,8 @@ body > .embed-editor_provenance {
 /* What the value IS, down the right — the column you actually read to find
    the field you mean. Dim, and the first thing to give up space. */
 .dp-val {
-  margin-left: auto;
-  padding-left: 8px;
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
   min-width: 0;
   flex-shrink: 1;
   overflow: hidden;
@@ -3685,7 +3929,15 @@ body > .embed-editor_provenance {
   white-space: nowrap;
   color: var(--text-dim);
   font-size: 10.5px;
-  text-align: right;
+  text-align: end;
+}
+/* Markup in the value column: its start, highlighted as code, cut with an ellipsis like any value. */
+.dp-val.dp-markup .code-inline {
+  display: inline;
+  padding: 0;
+  background: transparent;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 .dp-val.kind {
   color: var(--text-faint);
@@ -3720,7 +3972,7 @@ body > .embed-editor_provenance {
 .dp-row.path-only .dp-key {
   color: var(--text-dim);
 }
-/* A step down in colour, not an opacity: dim text at 60% fell to 3.8:1 on the
+/* A step down in color, not an opacity: dim text at 60% fell to 3.8:1 on the
    popover, and the value is still worth reading. */
 .dp-row.path-only .dp-val {
   color: var(--text-faint);
@@ -3737,7 +3989,8 @@ body > .embed-editor_provenance {
   flex-shrink: 0;
   width: 20px;
   height: 22px;
-  margin: -4px -2px -4px -4px;
+  margin-block: -4px;
+  margin-inline: -4px -2px;
   border-radius: 4px;
   color: var(--text-faint);
 }
@@ -3778,6 +4031,28 @@ body > .embed-editor_provenance {
 }
 /* A part of a group from elsewhere in the same file (a component's
    frontmatter under its props): quiet words, no fill of its own. */
+.dp-section.nested {
+  margin-inline-start: 10px;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.dp-section.nested.collapsible:hover {
+  background: var(--bg-hover);
+}
+/* How many roots a heading holds, as a quiet pill after its name. */
+.dp-section-count {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-active);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
 .dp-subsection {
   padding: 6px 8px 2px;
   font-size: 10px;
@@ -3795,7 +4070,8 @@ body > .embed-editor_provenance {
 .dp-section-action {
   flex: none;
   height: auto;
-  margin: -2px -4px -2px 0;
+  margin-block: -2px;
+  margin-inline: 0 -4px;
   padding: 2px 4px;
   border-radius: 4px;
   background: transparent;
@@ -3874,7 +4150,8 @@ body > .embed-editor_provenance {
   align-items: center;
   gap: 8px;
   margin: 0 12px 6px;
-  padding: 6px 8px 6px 10px;
+  padding-block: 6px;
+  padding-inline: 10px 8px;
   border-radius: 6px;
   background: var(--accent-soft);
   border: 1px solid rgba(0, 153, 255, 0.35);
@@ -3926,6 +4203,19 @@ body > .embed-editor_provenance {
 .palette-item:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+/* The component a Switch component… is replacing, while the panel picks its successor (ComponentPickBanner.tsx). */
+.palette-item.is-current {
+  background: var(--accent-soft);
+}
+/* The pick prompt is set apart by its fill alone, never a rule (the shared .asset-picking draws one). */
+.asset-picking.component-picking {
+  border: 0;
+}
+/* A row that answers a pick on a click: a pointer, not the drag hand. */
+.palette-item[data-pick-file],
+.palette-item[data-pick-file]:active {
+  cursor: pointer;
 }
 .palette-item:hover .icon {
   color: var(--accent);
@@ -3991,7 +4281,8 @@ body > .embed-editor_provenance {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 8px 10px 12px;
+  padding-block: 10px;
+  padding-inline: 12px 8px;
   background: #1d1d1d;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
@@ -4023,7 +4314,7 @@ body > .embed-editor_provenance {
   font-size: 12px;
   font-weight: 500;
   color: var(--text);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .instances-row:hover {
@@ -4034,7 +4325,7 @@ body > .embed-editor_provenance {
   color: var(--text-faint);
   flex-shrink: 0;
 }
-/* A page is somewhere else in the project — coloured the way pages are
+/* A page is somewhere else in the project — colored the way pages are
    elsewhere in the app, so the two kinds of row don't have to be read. */
 .instances-row.is-page .icon {
   color: var(--text-dim);
@@ -4169,8 +4460,8 @@ body > .embed-editor_provenance {
 /* The selected row is a capsule. With an open subtree it becomes the head of a
    block: its bottom corners square off and the subtree below rounds them. */
 .structure-node.selected:has(+ .structure-subtree) {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 /* Tint strength of the subtree block: raise the percentage for a stronger
    background, lower it for a more transparent one. */
@@ -4229,7 +4520,8 @@ body > .embed-editor_provenance {
   flex-shrink: 0;
   width: 18px;
   align-self: stretch;
-  margin: 0 -2px 0 -4px;
+  margin-block: 0;
+  margin-inline: -4px -2px;
   border-radius: 4px;
   cursor: grab;
   color: var(--text-faint);
@@ -4241,7 +4533,8 @@ body > .embed-editor_provenance {
   flex-shrink: 0;
   width: 18px;
   align-self: stretch;
-  margin: 0 -2px 0 -4px;
+  margin-block: 0;
+  margin-inline: -4px -2px;
   pointer-events: none;
 }
 /* Hierarchy guides, as in Webflow: a thin line from each open parent's
@@ -4387,16 +4680,41 @@ body > .embed-editor_provenance {
 .navigator .panel-body.is-drag-over .nav-gap.nav-gap-overlay {
   pointer-events: auto;
 }
-.drop-indicator {
-  /* The marker must not move the gap or become a new drag target. */
+/* The insertion line, the one look every reorderable list shows where a dragged row would land (DropLine.tsx).
+   The owner's rule: a list is reordered by dragging, and the drop is this line between rows, never a row's border,
+   outline or fill (docs/ui-conventions.md). A row a list marks `.drop-before` or `.drop-after` (useListReorder.ts
+   rowClass) draws the same line on that edge from this same rule, so no list keeps a look of its own. */
+.drop-indicator,
+.drop-before::before,
+.drop-after::after {
+  /* The marker must not move the gap or the row, or become a new drag target. */
   position: absolute;
-  inset: 50% 0 auto;
-  transform: translateY(-50%);
   pointer-events: none;
   height: 2px;
   border-radius: 1px;
   background: var(--accent);
   box-shadow: 0 0 6px rgba(0, 153, 255, 0.6);
+}
+.drop-indicator {
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+}
+/* A marked row holds its line; `:where` so a row that is already positioned (absolute, sticky) keeps its own. */
+:where(.drop-before, .drop-after) {
+  position: relative;
+}
+.drop-before::before,
+.drop-after::after {
+  content: '';
+  inset-inline: 0;
+  z-index: 2;
+}
+/* Inside the row's own edge, so a row that clips its content (rounded, overflow hidden) never cuts the line. */
+.drop-before::before {
+  top: 0;
+}
+.drop-after::after {
+  bottom: 0;
 }
 .drop-zone-empty {
   border: 1px dashed var(--border-strong);
@@ -4413,11 +4731,14 @@ body > .embed-editor_provenance {
   color: var(--text);
 }
 
-/* Why the drag over the Navigator cannot land where it is (the placement rule), pinned to the panel's bottom edge. */
+/* Why the drag over the Navigator cannot land where it is (the placement rule): a tooltip at the pointer, fixed and
+   in a portal on the body, so it never takes room in the tree. JS sets left and top to follow the pointer. */
 .navigator-drop-note {
-  position: sticky;
+  position: fixed;
+  inset-inline-start: 8px;
   bottom: 8px;
-  margin: 8px;
+  z-index: 1000;
+  max-width: 280px;
   padding: 6px 10px;
   border-radius: var(--radius);
   background: var(--bg-panel-2);
@@ -4434,20 +4755,13 @@ body > .embed-editor_provenance {
   opacity: 0.45;
 }
 
-/* An insert-palette item with no valid place for the current selection: still listed, dimmed, with the reason below the list. */
+/* An insert-palette item with no valid place for the current selection: still listed, dimmed, with the reason in a tooltip on the highlighted row (InsertPlacementTip.tsx). */
 .insert-placement {
   display: contents;
 }
 .insert-placement[data-refused] .insert-item {
   opacity: 0.4;
   cursor: not-allowed;
-}
-.insert-placement-note {
-  padding: 8px 12px;
-  background: var(--bg-panel-2);
-  color: var(--text-dim);
-  font-size: 11.5px;
-  line-height: 1.4;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4489,20 +4803,23 @@ body > .embed-editor_provenance {
    panel gives a page's route, and the check stays at the end of the row. An
    icon takes its own column at the left, centred across both lines; a row
    without one leaves that column empty (zero wide), so labels still line up.
-   Every child is placed, so none can wrap onto a third line. The height is
-   STACKED_OPTION_HEIGHT in Dropdown.tsx. */
+   Every child is placed. The menu keeps a bounded width (Dropdown.tsx
+   `stackedMenuSpan`), so a long description wraps onto a second line, never a
+   third: 40px tall for one line, up to STACKED_OPTION_HEIGHT for two. */
 .dd-stacked .dd-option {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto 22px;
   grid-template-rows: auto auto;
   align-content: center;
   gap: 0;
-  height: 40px;
+  min-height: 40px;
+  height: auto;
+  padding-block: 4px;
 }
 .dd-stacked .dd-icon {
   grid-area: 1 / 1 / 3 / 2;
   align-self: center;
-  margin-right: 8px;
+  margin-inline-end: 8px;
 }
 .dd-stacked .dd-hint {
   grid-area: 1 / 3 / 3 / 4;
@@ -4513,7 +4830,15 @@ body > .embed-editor_provenance {
   font-weight: 500;
   line-height: 1.2;
 }
+/* A row with no description ("Build once (SSG)" in Page settings > Rendering) has one line, so its label spans
+   both rows and is centred across them, on the same centre line as the icon and the check. Left in the first row,
+   it sat 4px above them: the taller icon had stretched the empty second row beneath it. */
+.dd-stacked .dd-option:not(.described) .dd-option-label {
+  grid-row: 1 / 3;
+  align-self: center;
+}
 .dd-stacked .dd-description {
+  display: -webkit-box;
   grid-area: 2 / 2;
   overflow: hidden;
   margin-top: 3px;
@@ -4521,7 +4846,9 @@ body > .embed-editor_provenance {
   font-size: 10px;
   line-height: 1.3;
   opacity: 0.55;
-  text-overflow: ellipsis;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .dd-stacked .dd-option.highlight .dd-description {
   opacity: 0.8;
@@ -4530,7 +4857,7 @@ body > .embed-editor_provenance {
   grid-area: 1 / 4 / 3 / 5;
   align-self: center;
   justify-self: end;
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4566,10 +4893,10 @@ body > .embed-editor_provenance {
   font-size: 10px;
   color: var(--text-faint);
   font-weight: 400;
-  margin-left: 6px;
+  margin-inline-start: 6px;
 }
 .prop-deprecated {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   padding: 0 5px;
   border-radius: 4px;
   font-size: 9.5px;
@@ -4579,32 +4906,28 @@ body > .embed-editor_provenance {
   background: var(--bg-active);
   cursor: help;
 }
-/* Required: a small dot after the name of a prop the component needs (no `?`
-   and no default). Quiet while a value is given; red when the instance is
-   missing it, with the note under the field saying so. */
+/* Required: an asterisk after the name of a prop the component needs (no `?`
+   and no default). A glyph in the label's own font, sitting on its baseline,
+   so it is crisp at every size; it takes the label's color in every state
+   (set, inherited, deprecated, hover) and turns red only while the instance is
+   missing the value, with the label and the warning mark at the end of the row
+   (fieldIssue.css) saying so. */
 .prop-required {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-left: 2px;
-  border-radius: 50%;
-  background: var(--text-faint);
+  display: inline;
+  margin-inline-start: 1px;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  vertical-align: baseline;
+}
+.prop-required::before {
+  content: '*';
 }
 .prop-required.missing {
-  background: var(--red);
+  color: var(--danger-text);
 }
-.prop-field-note {
-  margin: -8px 12px 12px;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--text-faint);
-}
-.prop-field-note.required,
-.prop-field-note.problem {
-  color: var(--red);
-}
-/* A colour prop: the swatch opens the system picker (the native input fills
-   it, invisible), and the text beside it holds any CSS colour or token. */
+/* A color prop: the swatch opens the system picker (the native input fills
+   it, invisible), and the text beside it holds any CSS color or token. */
 .prop-color {
   display: flex;
   align-items: center;
@@ -4640,20 +4963,40 @@ body > .embed-editor_provenance {
   cursor: pointer;
 }
 
-/* The `{}` beside a prop's name: the switch between the control the field
-   normally shows and a plain expression. It sits quiet — the weight of the `?`
-   next to it — until the field is hovered, and turns purple, the colour a
-   binding is written in, while the expression is the thing on screen. */
+/* The `{}` button (src/ui/CodeBraceButton.tsx), every one in the app: the
+   Props panel's switch beside a prop's name, and each header's, section's and
+   row's way to its code. It sits quiet — the weight of the `?` next to it —
+   until its field is hovered, and turns purple, the color a binding is
+   written in, while the code is the thing on screen. The box is stated in full
+   (18px: a 12px glyph and 3px of padding, the plain button's 2px padding and
+   1px transparent edge drawn without the edge) so no row, header or footer
+   rule for plain buttons can stretch it. */
 .prop-expr-toggle {
   display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  min-width: 0;
+  min-height: 0;
   vertical-align: middle;
-  margin-left: 4px;
-  padding: 2px;
+  margin-inline-start: 4px;
+  padding: 3px;
+  border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--text-faint);
+  line-height: 0;
 }
-.props-field:hover > label > .prop-expr-toggle {
+.props-field:hover > label > .prop-expr-toggle,
+.props-field:hover > label > .prop-field-actions > .prop-expr-toggle {
+  color: var(--text-dim);
+}
+/* A settings row's or a settings header's `{}` brightens with its row, as a prop's does with its field. */
+.settings-row:is(:hover, :focus-within) .prop-expr-toggle:not(.on),
+.seo-head-row:hover > .prop-expr-toggle:not(.on) {
   color: var(--text-dim);
 }
 .prop-expr-toggle:hover:not(:disabled) {
@@ -4661,7 +5004,8 @@ body > .embed-editor_provenance {
   color: var(--text);
 }
 .prop-expr-toggle.on,
-.props-field:hover > label > .prop-expr-toggle.on {
+.props-field:hover > label > .prop-expr-toggle.on,
+.props-field:hover > label > .prop-field-actions > .prop-expr-toggle.on {
   color: #9274ff;
   background: rgba(146, 116, 255, 0.16);
 }
@@ -4682,7 +5026,7 @@ body > .embed-editor_provenance {
 }
 .bind-handle {
   position: absolute;
-  left: -6px;
+  inset-inline-start: -6px;
   /* Centred on the control's top-left corner: the label's own bottom margin
      is 5px, so half a 12px dot below that lands on the corner itself. */
   bottom: -11px;
@@ -4701,7 +5045,7 @@ body > .embed-editor_provenance {
   transition:
     width 0.1s ease,
     height 0.1s ease,
-    left 0.1s ease,
+    inset-inline-start 0.1s ease,
     bottom 0.1s ease,
     opacity 0.12s ease;
 }
@@ -4719,7 +5063,7 @@ body > .embed-editor_provenance {
   background: #9274ff;
   width: 18px;
   height: 18px;
-  left: -9px;
+  inset-inline-start: -9px;
   bottom: -14px;
 }
 .bind-dot {
@@ -4749,7 +5093,7 @@ body > .embed-editor_provenance {
    field isn't shown at all; this marks the one case that survives, a value
    already in the markup that the component will ignore. */
 .prop-inert {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   padding: 0 5px;
   border-radius: 4px;
   font-size: 9.5px;
@@ -4792,7 +5136,7 @@ body > .embed-editor_provenance {
   width: 100%;
   border: 0;
   background: transparent;
-  text-align: left;
+  text-align: start;
   font-family: inherit;
   font-weight: 400;
 }
@@ -4801,23 +5145,12 @@ body > .embed-editor_provenance {
   background: var(--accent);
   color: white;
 }
-.ctx-menu-item:hover:not(:disabled) .ctx-shortcut {
-  color: rgba(255, 255, 255, 0.7);
-}
 .ctx-menu-item:disabled {
   color: var(--text-faint);
   cursor: default;
 }
 .ctx-submenu {
   width: 180px;
-}
-.ctx-shortcut {
-  flex: none;
-  color: var(--text-faint);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
 }
 .ctx-divider {
   height: 1px;
@@ -4872,7 +5205,7 @@ body > .embed-editor_provenance {
    a compact dark pill of evenly sized buttons, set apart by space rather than
    dividers. The pressed format shows as a lighter fill behind its button, hover
    as a fainter one, so the row reads as one quiet control. The surface is the
-   context menu's, so every floating control over the canvas is the same colour. */
+   context menu's, so every floating control over the canvas is the same color. */
 .rich-bubble {
   position: fixed;
   z-index: 550;
@@ -4900,7 +5233,7 @@ body > .embed-editor_provenance {
 .rich-format-glide {
   position: absolute;
   top: 0;
-  left: 0;
+  left: 0; /* physical: moved by measured physical offsets */
   height: 100%;
   border-radius: 5px;
   background: var(--bg-active);
@@ -4990,7 +5323,7 @@ body > .embed-editor_provenance {
   font-size: 10px;
   color: var(--text-faint);
   font-weight: 400;
-  margin-left: 6px;
+  margin-inline-start: 6px;
 }
 .props-code .cm-host {
   flex: 1;
@@ -5177,7 +5510,7 @@ body > .embed-editor_provenance {
   color: var(--text-dim);
   white-space: pre-wrap;
   user-select: text;
-  text-align: left;
+  text-align: start;
 }
 
 .device-btns {
@@ -5220,7 +5553,7 @@ body > .embed-editor_provenance {
   position: absolute;
   top: 16px;
   bottom: 16px;
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   transform: translateX(-50%);
   border-radius: 10px;
   box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
@@ -5253,7 +5586,7 @@ body > .embed-editor_provenance {
   inset: 0;
   overflow: hidden;
   border-radius: inherit;
-  /* The canvas colour, not white: the clip shows only where the page has not painted yet (a load, a fast resize), and a white
+  /* The canvas color, not white: the clip shows only where the page has not painted yet (a load, a fast resize), and a white
      flash there reads as a gap at the frame's edges. */
   background: var(--bg);
 }
@@ -5278,7 +5611,7 @@ body > .embed-editor_provenance {
 }
 .canvas-world {
   position: absolute;
-  left: 0;
+  left: 0; /* physical: canvas frame in preview coordinates */
   top: 0;
   width: 0;
   height: 0;
@@ -5305,7 +5638,7 @@ body > .embed-editor_provenance {
 .canvas-frame-label {
   position: absolute;
   bottom: 100%;
-  left: 0;
+  left: 0; /* physical: canvas frame in preview coordinates */
   color: var(--text-dim);
   font-weight: 500;
   white-space: nowrap;
@@ -5313,7 +5646,7 @@ body > .embed-editor_provenance {
 .canvas-controls {
   position: absolute;
   bottom: 14px;
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   transform: translateX(-50%);
   display: flex;
   gap: 2px;
@@ -5363,7 +5696,7 @@ body > .embed-editor_provenance {
   opacity: 1;
 }
 .rz-w {
-  left: -12px;
+  left: -12px; /* physical: canvas frame in preview coordinates */
   top: 50%;
   transform: translateY(-50%);
   width: 5px;
@@ -5371,7 +5704,7 @@ body > .embed-editor_provenance {
   cursor: col-resize;
 }
 .rz-e {
-  right: -12px;
+  right: -12px; /* physical: canvas frame in preview coordinates */
   top: 50%;
   transform: translateY(-50%);
   width: 5px;
@@ -5380,7 +5713,7 @@ body > .embed-editor_provenance {
 }
 .rz-s {
   bottom: -12px;
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   transform: translateX(-50%);
   height: 5px;
   width: 56px;
@@ -5388,10 +5721,10 @@ body > .embed-editor_provenance {
 }
 /* In Fill mode the frame touches the canvas edges, so keep the handles inside. */
 .frame-sized.full .rz-w {
-  left: 5px;
+  left: 5px; /* physical: canvas frame in preview coordinates */
 }
 .frame-sized.full .rz-e {
-  right: 5px;
+  right: 5px; /* physical: canvas frame in preview coordinates */
 }
 .frame-sized.full .rz-s {
   bottom: 5px;
@@ -5400,7 +5733,7 @@ body > .embed-editor_provenance {
 .rz-readout {
   position: absolute;
   bottom: 10px;
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   transform: translateX(-50%);
   z-index: 6;
   background: #232323;
@@ -5436,12 +5769,6 @@ body > .embed-editor_provenance {
 /* Git bar                                                             */
 /* ------------------------------------------------------------------ */
 
-.git-hint {
-  padding: 2px 10px 6px;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--amber);
-}
 /* While an action runs the chip states it, so there's feedback even with the
    dropdown closed (publishing can take a while). */
 
@@ -5486,17 +5813,6 @@ body > .embed-editor_provenance {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.08);
 }
-/* The Create component hint sits under an input and explains the result, so it reads in the
-   secondary text colour (the faint one is too low-contrast) with a step of air above it. The
-   chips keep their fill and take the same colour; no border, per the fills-not-borders rule. */
-.hint-text.component-name-hint {
-  margin-top: var(--space-2, 4px); /* The token lives in the style panel's sheet: hold the gap without it. */
-  color: var(--text-dim);
-}
-.hint-text.component-name-hint code {
-  color: var(--text-dim);
-}
-
 /* The values the new component reads: a header (summary and the bulk control), one filled list
    of compact rows, and a counts line. The dialog is a column capped to the window, so the footer
    and its Create button never leave view; only the list scrolls, with soft shadows on the edges
@@ -5550,7 +5866,8 @@ body > .embed-editor_provenance {
   gap: 8px;
   flex: 0 0 auto;
   min-height: 32px;
-  padding: 0 4px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 4px;
   border-radius: 6px;
   scroll-snap-align: start;
 }
@@ -5569,7 +5886,8 @@ body > .embed-editor_provenance {
   align-items: center;
   gap: 2px;
   flex: 0 0 auto;
-  padding: 1px 4px 1px 6px;
+  padding-block: 1px;
+  padding-inline: 6px 4px;
   border-radius: 4px;
   background: var(--bg-input);
   color: var(--text-dim);
@@ -5579,7 +5897,7 @@ body > .embed-editor_provenance {
 }
 .extract-value-choice {
   flex: 0 0 168px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .ui-tabs.extract-bulk {
   flex: 0 0 auto;
@@ -5589,7 +5907,7 @@ body > .embed-editor_provenance {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: 11.5px;
   color: var(--text-dim);
 }
@@ -5612,10 +5930,6 @@ body > .embed-editor_provenance {
   font-size: 11px;
   line-height: 1.7;
   color: var(--text-dim);
-}
-.dirty-files .more {
-  color: var(--text-faint);
-  font-family: inherit;
 }
 
 .publish-progress,
@@ -5670,6 +5984,13 @@ body > .embed-editor_provenance {
   display: block;
   margin-bottom: 5px;
 }
+/* Beats `.modal-body label { display: block }`, which collapsed every SwitchRow in a dialog (Switch.tsx) and left
+   its label against the switch: the row stays the switch's own flex row, label first, switch at the end. */
+.modal-body label.ui-switch-row {
+  display: flex;
+  margin-bottom: 0;
+  font-size: 12px;
+}
 .modal-footer {
   padding: 12px 16px;
   display: flex;
@@ -5681,7 +6002,7 @@ body > .embed-editor_provenance {
 .dropdown {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
+  inset-inline-end: 0;
   min-width: 264px;
   background: #1d1d1d;
   border: 1px solid var(--border-strong);
@@ -5731,7 +6052,33 @@ body > .embed-editor_provenance {
   text-overflow: ellipsis;
   white-space: nowrap;
   direction: rtl;
-  text-align: left;
+  text-align: left; /* physical: rtl ellipsis trick on path */
+}
+/* Make an Astro copy: where the copy goes, shortened, with the picker beside it. A refused location
+   takes the error look (a fill, never a border); the reason arrives as a toast. */
+.astro-copy-location {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  background: var(--bg-input);
+  border-radius: 6px;
+  padding: 4px 4px 4px 10px;
+  color: var(--text-faint);
+}
+.astro-copy-location[aria-invalid='true'] {
+  background: rgba(255, 69, 58, 0.18);
+}
+.astro-copy-location > .code-inline {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.astro-copy-location > button {
+  flex: none;
 }
 .template-list {
   display: grid;
@@ -5824,8 +6171,7 @@ body > .embed-editor_provenance {
 .app.welcome-mode .titlebar {
   position: absolute;
   top: 0;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   z-index: 3;
   background: transparent;
   border-bottom: none;
@@ -5843,7 +6189,7 @@ body > .embed-editor_provenance {
 /* The reel shader's backdrop. Its gradient approximates the shader's still
    frame (dark purple top, violet, lavender, pink-white lower right) and shows
    until the first frame, and for good when WebGL is refused or lost, so the
-   screen is never blank. The stops are the shader ramp's colours at the
+   screen is never blank. The stops are the shader ramp's colors at the
    positions its light edge puts them along the 150deg diagonal. */
 .welcome-bg {
   position: absolute;
@@ -5946,15 +6292,21 @@ body > .embed-editor_provenance {
     border-radius 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .welcome .welcome-split-button > button:first-child {
-  border-radius: 10px 0 0 10px;
+  border-start-start-radius: 10px;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  border-end-start-radius: 10px;
 }
 .welcome .welcome-split-button > .welcome-split-arrow {
   padding: 9px 11px;
-  border-radius: 0 10px 10px 0;
-  border-left: 1px solid rgb(255 255 255 / 16%);
+  border-start-start-radius: 0;
+  border-start-end-radius: 10px;
+  border-end-end-radius: 10px;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid rgb(255 255 255 / 16%);
 }
 .welcome .welcome-split-button > .welcome-split-arrow.primary {
-  border-left-color: rgb(0 0 0 / 14%);
+  border-inline-start-color: rgb(0 0 0 / 14%);
 }
 /* The secondary action sits over the welcome background, which runs from
    near-black to pink-white. A translucent dark grey with the background
@@ -5983,11 +6335,11 @@ body > .embed-editor_provenance {
   background: #f0f0f0;
 }
 .welcome .welcome-split-button:has(> .welcome-split-menu) > .welcome-split-arrow {
-  border-left-color: rgb(0 0 0 / 14%);
+  border-inline-start-color: rgb(0 0 0 / 14%);
 }
 .welcome .welcome-split-button:has(> [data-popup-phase='open']) > button {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 .welcome-split-button:has(> [data-popup-phase='open']) > .welcome-split-arrow svg {
   transform: rotate(180deg);
@@ -5995,7 +6347,7 @@ body > .embed-editor_provenance {
 .welcome-split-menu.popup-surface {
   position: absolute;
   top: calc(100% - 1px);
-  left: 0;
+  inset-inline-start: 0;
   z-index: 10;
   width: 100%;
   padding: 5px;
@@ -6083,17 +6435,17 @@ body > .embed-editor_provenance {
      every layout change (a retaken thumbnail, a resize) — the row slid over on
      its own. The user's position is kept exactly where they leave it.
      Pinned by test/renderer/welcome/recentRail.test.js. */
-  /* The shared ::-webkit-scrollbar styling below, recoloured for the light
+  /* The shared ::-webkit-scrollbar styling below, recolored for the light
      backdrop. `scrollbar-width` must stay unset: setting it switches Chromium
      back to its native grey bar and ignores every ::-webkit-scrollbar rule. */
   --scrollbar-thumb: rgb(0 0 0 / calc(0.14 * var(--recent-rail-thumb-alpha)));
   --scrollbar-thumb-hover: rgb(0 0 0 / calc(0.28 * var(--recent-rail-thumb-alpha)));
   --recent-rail-scrollbar-height: 10px;
 }
-/* The thumb's visibility, 0 to 1, scaling both thumb colours above. Scrollbar
+/* The thumb's visibility, 0 to 1, scaling both thumb colors above. Scrollbar
    parts accept no opacity and no transitions of their own, so the fade
    animates this registered number on the rail and the thumb picks up the
-   colour it produces. Registered, or it could not be transitioned. */
+   color it produces. Registered, or it could not be transitioned. */
 @property --recent-rail-thumb-alpha {
   syntax: '<number>';
   inherits: true;
@@ -6102,7 +6454,7 @@ body > .embed-editor_provenance {
 /* macOS: an overlay bar, as the system draws them. Hidden at rest, shown while
    the rail scrolls, the pointer is over the bar, or the thumb is dragged
    (recentRail.ts sets data-scrolling), and gone a second after. Hiding only
-   clears the colour, so the bar keeps its space and the cards never move. */
+   clears the color, so the bar keeps its space and the cards never move. */
 .recent-rail[data-scrollbar='overlay'] {
   --recent-rail-thumb-alpha: 0;
   transition: --recent-rail-thumb-alpha 0.3s ease;
@@ -6128,6 +6480,10 @@ body > .embed-editor_provenance {
     100% var(--recent-rail-scrollbar-height);
   mask-position: top, bottom;
   mask-repeat: no-repeat;
+}
+/* The trailing edge is on the left in a right-to-left interface. */
+:root[dir='rtl'] .recent-rail[data-more='end'] {
+  mask-image: linear-gradient(to right, transparent, #000 56px), linear-gradient(#000, #000);
 }
 .recent-rail::-webkit-scrollbar {
   height: var(--recent-rail-scrollbar-height);
@@ -6159,7 +6515,7 @@ body > .embed-editor_provenance {
 .recent-remove {
   position: absolute;
   top: 12px;
-  right: 12px;
+  inset-inline-end: 12px;
   z-index: 2;
   width: 22px;
   height: 22px;
@@ -6220,7 +6576,7 @@ body > .embed-editor_provenance {
   overflow: hidden;
   text-overflow: ellipsis;
   direction: rtl; /* ellipsize the front of the path, keep the tail visible */
-  text-align: left;
+  text-align: left; /* physical: rtl ellipsis trick on path */
 }
 
 .busy-overlay {
@@ -6237,6 +6593,37 @@ body > .embed-editor_provenance {
   font-size: 12.5px;
   /* Present (and blocking) from the first frame, seen only after 300ms: work that ends sooner never flickers a cover. */
   animation: busy-appear 120ms ease-out 300ms both;
+}
+/* A folder dragged over the window (FolderDropHost.tsx): one fill over everything, no outline. It never
+   takes the pointer, so the drop targets under it still answer; the frames stop taking it while it shows,
+   so the drag stays in the app's own document over the canvas too. */
+.folder-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 153, 255, 0.16);
+  backdrop-filter: blur(2px);
+  color: var(--text);
+}
+.folder-drop-overlay > svg {
+  color: var(--accent);
+}
+.folder-drop-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.folder-drop-hint {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.folder-drag-active iframe {
+  pointer-events: none;
 }
 @keyframes busy-appear {
   from {
@@ -6264,13 +6651,14 @@ body > .embed-editor_provenance {
 .save-conflict {
   position: fixed;
   bottom: 56px;
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
   max-width: min(760px, 90vw);
-  padding: 8px 10px 8px 16px;
+  padding-block: 8px;
+  padding-inline: 16px 10px;
   background: #232323;
   border: 1px solid var(--red);
   border-radius: 10px;
@@ -6300,9 +6688,12 @@ body > .embed-editor_provenance {
   color: #fff;
 }
 
+/* Every bar in the app is drawn here, once. Never set `scrollbar-width` (other than `none`) or `scrollbar-color`
+   outside the Firefox block below: Chromium 121 and later then ignores all of these rules on that element and draws
+   the operating system's bar (test/renderer/ui/scrollbarStyle.test.js). */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
 }
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
@@ -6321,6 +6712,14 @@ body > .embed-editor_provenance {
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+/* Firefox (Studio and the demo) has none of the pseudo-elements above: the same colors on its thin bar. Chromium and
+   Safari know the selector, so they never read this. `:where` keeps a `scrollbar-width: none` rule ahead of it. */
+@supports not selector(::-webkit-scrollbar) {
+  :where(*) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -6421,7 +6820,7 @@ body > .embed-editor_provenance {
 
 /* Spacing bands — what the style panel's spacing box is pointing at, drawn on
    the page. Padding is pink and margin blue, the way every builder that draws
-   the box model colours them, so which one is being changed is answered before
+   the box model colors them, so which one is being changed is answered before
    the number is read. Hatched rather than filled: the content underneath has to
    stay legible, since the point is to see what the space is doing to it. */
 .spacing-band {
@@ -6445,8 +6844,8 @@ body > .embed-editor_provenance {
 .spacing-band.is-margin {
   --band: #3b82f6;
 }
-/* Gap is a third thing, so it gets a third colour: padding is inside one box,
-   margin is around one box, and gap is between two of them. Sharing a colour
+/* Gap is a third thing, so it gets a third color: padding is inside one box,
+   margin is around one box, and gap is between two of them. Sharing a color
    with either would say they were the same kind of space. */
 .spacing-band.is-gap {
   --band: #a855f7;
@@ -6460,7 +6859,7 @@ body > .embed-editor_provenance {
 }
 .spacing-band.is-collapsed .spacing-band-label {
   position: absolute;
-  left: 6px;
+  left: 6px; /* physical: overlay over the preview page */
   top: 4px;
 }
 .spacing-band.is-collapsed.is-bottom .spacing-band-label {
@@ -6502,10 +6901,10 @@ body > .embed-editor_provenance {
   outline-width: 2px;
 }
 /* One state machine for a closed component around its own words (src/features/preview/textOwnerState.ts, docs/canvas-closed-component-text.md):
-   - field (pointer on the words): a faint thick outline and no name tag;
+   - field (pointer on the words): the component's own hover outline and faded fill, and no name tag (below);
    - resting (words picked): the same faint thick outline with a light name tag;
    - body-hover (words picked, pointer on the component's body): the plain solid green hover (`.sel.parent.tinted`, below).
-   The faintness is in the outline's colour, never in the element's opacity, so the tag stays solid. No fill in any of them. */
+   The faintness is in the outline's color, never in the element's opacity, so the tag stays solid. No fill in any of them. */
 .node-outline.text-owner {
   outline-width: 4px;
   outline-offset: -2px;
@@ -6523,9 +6922,18 @@ body > .embed-editor_provenance {
 .node-outline.sel.parent.text-owner {
   outline-color: color-mix(in srgb, var(--green) 22%, transparent);
 }
-.node-outline.hover.component.text-owner,
-.node-outline.sel.tinted.text-owner {
-  background: none;
+/* The pointer anywhere inside a component whose words are hovered or picked (textOwnerState.ts `context-fill`): the
+   component keeps its faded green fill, whatever inside it the pointer is on, so the words read against their context. */
+.node-outline.component.context-fill {
+  background: rgba(48, 193, 88, 0.14);
+}
+/* The pointer on words inside an unselected component: the component keeps its own hover look (the 1px green outline and
+   the faded green fill), so the context the words sit in stays visible; only its tag gives way to the words' one label. */
+.node-outline.hover.component.text-owner {
+  outline-width: 1px;
+  outline-offset: -1px;
+  outline-color: var(--green);
+  background: rgba(48, 193, 88, 0.14);
 }
 /* Text editing reuses the selection outline; no second field border covers the page.
    Plain text steps back while it is typed into: the tag would cover the line
@@ -6549,13 +6957,13 @@ body:has(#stacki-canvas-text-editor:not([data-shared])) .node-outline.sel /* A n
   background: var(--accent);
 }
 .node-outline.is-point::before {
-  left: -7px;
+  left: -7px; /* physical: overlay over the preview page */
   top: -0.5px;
   width: 14px;
   height: 1px;
 }
 .node-outline.is-point::after {
-  left: -0.5px;
+  left: -0.5px; /* physical: overlay over the preview page */
   top: -7px;
   width: 1px;
   height: 14px;
@@ -6587,6 +6995,13 @@ body:has(#stacki-canvas-text-editor:not([data-shared])) .node-outline.sel.parent
   outline-width: 2px;
   outline-offset: -1px;
   opacity: 1;
+}
+/* The block editor draws its own ring in the page, which follows its blocks as they come and go. The app's boxes
+   for the picked and hovered node were measured before the typing and would sit off the words, so they step aside;
+   a parent component's outline stays. */
+body:has(#stacki-canvas-text-editor[data-blocks]) .node-outline.sel:not(.parent),
+body:has(#stacki-canvas-text-editor[data-blocks]) .node-outline.hover {
+  display: none;
 }
 /* Editing the words of a closed component: its owner keeps the resting look for the whole session (the faint thick outline and the
    light name tag), whatever the pointer does. Ordinary text, whose own tag goes while it is typed in, is not an owner. */
@@ -6636,10 +7051,14 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .node-outline.hover.text-mark {
   background: none;
 }
+/* A ::before or ::after inside a component is outlined in the component green but never filled: the fill is the instance's. */
+.node-outline.hover.pseudo {
+  background: none;
+}
 .node-outline-tag {
   position: absolute;
   top: 0;
-  left: 0;
+  left: 0; /* physical: overlay over the preview page */
   transform: translateY(-100%);
   display: inline-flex;
   align-items: center;
@@ -6676,7 +7095,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
    box; the tag moves out with it so its edge lines up with the border. */
 .node-outline.sel .node-outline-tag {
   top: -1px;
-  left: -1px;
+  left: -1px; /* physical: overlay over the preview page */
 }
 /* A selected component whose text was clicked: the text takes the selection
    look (TextMarkOutlines), and the instance reads as its parent — a light
@@ -6684,7 +7103,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .node-outline.sel.parent {
   outline-color: #b6e6c1;
 }
-/* Opaque, so the tag reads the same over any page colour beneath it. */
+/* Opaque, so the tag reads the same over any page color beneath it. */
 .node-outline.sel.parent .node-outline-tag {
   background: #7ddc94;
   color: #0e2014;
@@ -6705,11 +7124,15 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin: -3px -6px -4px 2px;
+  margin-block: -3px -4px;
+  margin-inline: 2px -6px;
   padding: 2px 4px;
   border: 0;
-  border-left: 1px solid rgb(255 255 255 / 30%);
-  border-radius: 0 4px 0 0;
+  border-inline-start: 1px solid rgb(255 255 255 / 30%);
+  border-start-start-radius: 0;
+  border-start-end-radius: 4px;
+  border-end-end-radius: 0;
+  border-end-start-radius: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -6726,7 +7149,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .node-outline.hover .node-outline-tag {
   background: transparent;
   color: var(--accent);
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 .node-outline.hover.component .node-outline-tag {
   color: var(--green);
@@ -6753,7 +7176,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   user-select: text;
 }
 .git-error button {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex-shrink: 0;
   color: inherit;
 }
@@ -6797,7 +7220,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   white-space: nowrap;
 }
 .cms-crumb button {
-  margin-left: -4px;
+  margin-inline-start: -4px;
 }
 
 .cms-group + .cms-group {
@@ -6815,7 +7238,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   align-items: center;
   gap: 8px;
   height: 34px;
-  padding: 0 6px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 6px;
   border-radius: 6px;
   cursor: pointer;
   color: var(--text-dim);
@@ -6862,17 +7286,42 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   background: var(--surface-2, rgba(255, 255, 255, 0.06));
   white-space: nowrap;
 }
-.cms-collection .row-action {
-  opacity: 0;
-  padding: 2px;
+/* A row's end: the arrow, and on hover or keyboard focus the settings in its
+   place. Both sit in one cell of a slot of fixed width, so the row never
+   changes width; the hidden settings stay focusable, and focus shows them. */
+.cms-collection-end {
+  display: grid;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+}
+.cms-collection-end > * {
+  grid-area: 1 / 1;
+}
+.cms-collection-settings {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  place-items: center;
+  border-radius: 5px;
   color: var(--text-faint);
+  opacity: 0;
+  pointer-events: none;
 }
-.cms-collection:hover .row-action {
+.cms-collection:hover .cms-collection-settings,
+.cms-collection-end:focus-within .cms-collection-settings {
   opacity: 1;
+  pointer-events: auto;
 }
-.cms-collection .row-action:hover {
-  color: var(--red);
-  background: transparent;
+.cms-collection:hover .cms-collection-end:has(.cms-collection-settings) .cms-collection-chevron,
+.cms-collection-end:focus-within .cms-collection-chevron {
+  visibility: hidden;
+}
+.cms-collection-settings:hover {
+  color: var(--text);
+  background: var(--bg-active);
 }
 
 /* The editor itself, covering the canvas while the CMS panel is open. */
@@ -6888,7 +7337,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .cms-items {
   width: 260px;
   flex-shrink: 0;
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -6898,7 +7347,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 8px 8px 12px;
+  padding-block: 12px 8px;
+  padding-inline: 12px 8px;
   flex-shrink: 0;
 }
 .cms-items-title {
@@ -6940,12 +7390,6 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .cms-item.on {
   background: var(--bg-active);
   color: var(--text);
-}
-.cms-item.drop-before {
-  border-top-color: var(--accent);
-}
-.cms-item.drop-after {
-  border-bottom-color: var(--accent);
 }
 .cms-item-title {
   flex: 1;
@@ -6997,7 +7441,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   font-weight: 600;
 }
 .cms-detail-path {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: 10.5px;
   color: var(--text-faint);
   font-family: var(--mono);
@@ -7059,7 +7503,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 .cms-field > .asset-field > .af-mode {
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
 }
 .cms-field-head {
   display: flex;
@@ -7115,7 +7559,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 .cms-toggle-knob {
   position: absolute;
-  left: 4px;
+  inset-inline-start: 4px;
   top: 50%;
   width: 12px;
   height: 12px;
@@ -7123,12 +7567,12 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   border-radius: 50%;
   background: var(--text-dim);
   transition:
-    left 0.12s,
+    inset-inline-start 0.12s,
     background 0.12s;
   pointer-events: none;
 }
 .cms-toggle.on .cms-toggle-knob {
-  left: 17px;
+  inset-inline-start: 17px;
   background: #fff;
 }
 .cms-toggle-label {
@@ -7141,6 +7585,10 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   align-items: center;
   gap: 4px;
   margin-bottom: 4px;
+}
+.cms-list-row > .props-field {
+  flex: 1;
+  min-width: 0;
 }
 .cms-list-row .ghost {
   padding: 3px;
@@ -7189,18 +7637,13 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  padding: 0 8px 0 10px;
+  padding-block: 0;
+  padding-inline: 10px 8px;
   border-top: 1px solid transparent;
   color: var(--text);
 }
 .cms-option-row:hover {
   background: var(--bg-hover);
-}
-.cms-option-row.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-.cms-option-row.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .cms-option-row.is-dragging {
   opacity: 0.4;
@@ -7235,7 +7678,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 /* The trash sits at the row's end; the pencil follows the text. */
 .cms-option-trash {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .cms-option-row .cms-option-trash:hover {
   color: var(--red);
@@ -7326,12 +7769,6 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .cms-repeat-row:hover {
   color: var(--text);
   background: var(--bg-hover);
-}
-.cms-repeat-row.drop-before {
-  border-top-color: var(--accent);
-}
-.cms-repeat-row.drop-after {
-  border-bottom-color: var(--accent);
 }
 .cms-repeat-title {
   flex: 1;
@@ -7441,13 +7878,6 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .cms-settings .cms-detail-head .primary {
   padding: 5px 14px;
 }
-.cms-note {
-  color: var(--text-faint);
-  font-size: 11.5px;
-  margin: -8px 0 14px;
-  line-height: 1.5;
-}
-
 .cms-schema {
   display: flex;
   flex-direction: column;
@@ -7465,12 +7895,6 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   border: 1px solid transparent;
   border-radius: 8px;
   background: var(--bg-input);
-}
-.cms-schema-row.drop-before {
-  border-top-color: var(--accent);
-}
-.cms-schema-row.drop-after {
-  border-bottom-color: var(--accent);
 }
 .cms-schema-grip {
   color: var(--text-faint);
@@ -7516,9 +7940,10 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   background: transparent;
 }
 .cms-schema-nested {
-  margin: 4px 0 4px 26px;
-  padding-left: 12px;
-  border-left: 1px solid var(--border);
+  margin-block: 4px;
+  margin-inline: 26px 0;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border);
 }
 
 .cms-card.cms-danger {
@@ -7552,7 +7977,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   background: var(--bg-input);
   border: 1px solid transparent;
   border-radius: 8px;
-  text-align: left;
+  text-align: start;
   color: var(--text-dim);
 }
 .cms-type-tile:hover:not(:disabled) {
@@ -7568,7 +7993,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   font-weight: 500;
   color: var(--text);
 }
-.cms-type-hint {
+.cms-type-description {
   font-size: 10.5px;
   color: var(--text-faint);
   font-weight: 400;
@@ -7631,7 +8056,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .prop-tip-icon {
   display: inline-flex;
   vertical-align: middle;
-  margin-left: 5px;
+  margin-inline-start: 5px;
   color: var(--text-faint);
   cursor: help;
   border-radius: 50%;
@@ -7669,10 +8094,10 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .prop-tip::after {
   content: '';
   position: absolute;
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   /* Slides with the bubble when it's pushed off an edge, so it keeps
      pointing at the icon rather than at wherever the bubble landed. */
-  margin-left: calc(-5px + var(--tip-arrow, 0px));
+  margin-left: calc(-5px + var(--tip-arrow, 0px)); /* physical: slides with measured bubble offset */
   border: 5px solid transparent;
   border-top-color: #2e2e2e;
   top: 100%;
@@ -7705,7 +8130,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   position: absolute;
   top: 2px;
   bottom: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: calc(50% - 3px);
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.16);
@@ -7719,6 +8144,10 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 .bool-seg.is-second::before {
   transform: translateX(calc(100% + 2px));
+}
+/* The second half is on the left in a right-to-left interface, so the chip slides the other way. */
+:root[dir='rtl'] .bool-seg.is-second::before {
+  transform: translateX(calc(-100% - 2px));
 }
 
 .bool-seg button,
@@ -7764,11 +8193,11 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 .num-field input {
   width: 100%;
-  padding-right: 20px; /* room for the steppers */
+  padding-inline-end: 20px; /* room for the steppers */
 }
 .num-steppers {
   position: absolute;
-  right: 3px;
+  inset-inline-end: 3px;
   top: 3px;
   bottom: 3px;
   display: flex;
@@ -7832,7 +8261,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 .props-group-name {
   flex: 1;
-  text-align: left;
+  text-align: start;
 }
 .props-group-count {
   font-size: 10.5px;
@@ -7856,7 +8285,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .titlebar input.url,
 .titlebar input.url:hover {
   border: 1px solid transparent;
-  text-align: left;
+  text-align: start;
   cursor: text;
 }
 .titlebar input.url:hover:not(:read-only) {
@@ -7866,7 +8295,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   outline: none;
   border-color: var(--accent);
   color: var(--text);
-  text-align: left;
+  text-align: start;
 }
 .titlebar input.url::placeholder {
   color: var(--text-faint);
@@ -7904,11 +8333,6 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   background: transparent;
 }
 
-.content-hint {
-  font-size: 10.5px;
-  color: var(--text-faint);
-  margin-top: 4px;
-}
 .content-issue {
   font-size: 10.5px;
   color: var(--red);
@@ -7928,7 +8352,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   gap: 3px;
   font-size: 10px;
   color: var(--text-faint);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .content-warn {
   font-size: 10.5px;
@@ -7998,7 +8422,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 4px 2px 8px;
+  padding-block: 2px;
+  padding-inline: 8px 4px;
   border-radius: 999px;
   font-size: 11px;
   color: var(--text);
@@ -8064,16 +8489,14 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   flex: 1;
   min-width: 0;
 }
+.content-rich-item > .cms-field-head {
+  justify-content: flex-end;
+}
 .content-open-item {
   padding: 10px;
   margin: 2px 0 6px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-}
-.content-body-note {
-  font-size: 10.5px;
-  color: var(--text-faint);
-  margin-bottom: 6px;
 }
 /* The body is an editor, not a growing textarea: a long post would push every
    other field off the screen, so it scrolls within a window big enough to
@@ -8166,8 +8589,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
      track carries it, see VariablesView), not on this body: the rows have to
      reach the panel's edges so their rules do, and so the sticky name column
      has an edge to sit against. */
-  padding-left: 0;
-  padding-right: 0;
+  padding-inline-start: 0;
+  padding-inline-end: 0;
   /* Value strips share a position; names remain outside those scrollers. */
   overflow-x: hidden;
 }
@@ -8250,13 +8673,13 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   top: calc(var(--vars-head-h, 30px) - var(--cms-body-inset));
   z-index: 3;
   /* The sheet's own background — .cms-view paints it, and the body over it is
-     transparent, so anything else here reads as a band of a different colour. */
+     transparent, so anything else here reads as a band of a different color. */
   background: var(--bg);
 }
 /* The rows carry the inset themselves; anything else in the sheet (the
    no-results line) still needs it. */
 .vars-body > .props-empty {
-  padding-left: var(--vars-inset);
+  padding-inline-start: var(--vars-inset);
 }
 .vars-view > .dockable-window-header {
   position: relative;
@@ -8282,11 +8705,11 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   max-width: calc(50% - 140px);
 }
 .vars-view .dockable-window-toggle {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 .vars-search {
   position: absolute;
-  left: 50%;
+  left: 50%; /* physical: centred with translateX(-50%) */
   transform: translateX(-50%);
   min-width: 80px;
   height: 24px;
@@ -8329,7 +8752,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   justify-content: center;
   width: 22px;
   height: 20px;
-  margin-right: 6px;
+  margin-inline-end: 6px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -8367,7 +8790,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .asset-tile-menu {
   position: absolute;
   top: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   z-index: 2;
   width: 24px;
   height: 24px;
@@ -8415,7 +8838,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   background: none;
   color: var(--text);
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .vars-menu-item:hover:not(:disabled),
@@ -8441,23 +8864,28 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .more-menu-item.is-current {
   background: var(--bg-active);
 }
-/* A key that does the same as the row, muted at its end. */
-.more-menu-shortcut {
-  flex: none;
-  margin-left: auto;
-  padding-left: 16px;
-  color: var(--text-faint);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-/* A label gives way to its key: it is cut with an ellipsis, never run under the hint. */
+/* A long label is cut with an ellipsis rather than run under the row's edge. */
 .more-menu-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A menu's quiet first line above its rows (MoreMenu `header`): what the thing is, not something to do. Muted type on
+   the menu's own surface, never a filled box inside the menu (a card in a card); nothing in it is clickable, so it takes
+   no hover. */
+.more-menu-header {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  gap: 2px;
+  padding: 4px 8px 6px;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: default;
+  user-select: text;
 }
 /* Each row owns its grid: labels stay fixed, while value tracks share the same
    width bounds so headings and cells resize together. */
@@ -8480,8 +8908,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 /* The sheet is a table: the rows and the fields in it are square. The rows'
    radius curled the ends of every rule, and a rounded field box on each value
    read as a chip sitting in a column of chips.
-   The colour box keeps its corners — it is a swatch rather than a field, it
-   reads as one everywhere else in the app, and a hard-edged square of colour
+   The color box keeps its corners — it is a swatch rather than a field, it
+   reads as one everywhere else in the app, and a hard-edged square of color
    against the round-cornered chip beside it looked like a mistake. */
 .vars-body .vars-row,
 .vars-body .u-input,
@@ -8493,7 +8921,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
    scroller clips whatever hangs past its edge — which cropped the first
    column's dot in half. 22px clears it at its hovered size. */
 .vars-scroll .vars-row {
-  padding: 2px var(--vars-inset) 2px 22px;
+  padding-block: 2px;
+  padding-inline: 22px var(--vars-inset);
 }
 /* The two rule lines in the sheet: one under the group's name, one under the
    column labels — so the name, the labels and the values each sit in their own
@@ -8523,7 +8952,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-left: var(--vars-inset);
+  padding-inline-start: var(--vars-inset);
   height: 100%;
   color: var(--text-faint);
   cursor: grab;
@@ -8541,12 +8970,6 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .vars-row.is-dragging {
   background: rgba(255, 255, 255, 0.09);
   opacity: 0.75;
-}
-.vars-row.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-.vars-row.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .vars-name {
@@ -8610,7 +9033,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .vars-cell-tools {
   position: absolute;
   top: 50%;
-  right: 0.125rem;
+  inset-inline-end: 0.125rem;
   display: flex;
   width: 1.25rem;
   height: 1.25rem;
@@ -8637,16 +9060,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-/* The settings file could not be read: suggestions are unfiltered and hiding is paused. */
-.vars-notice {
-  flex: none;
-  padding: 0.5rem 0.75rem;
-  background: rgba(255, 90, 90, 0.12);
-  color: var(--text);
-  font-size: 0.75rem;
-}
 
-/* Value, colour box and field: the box is beside the field, not in it, and the
+/* Value, color box and field: the box is beside the field, not in it, and the
    text starts at the left edge of the field like every other input in the app. */
 .var-cell {
   display: flex;
@@ -8657,14 +9072,14 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 .var-cell.empty {
   color: var(--text-faint);
   font-size: 11px;
-  padding-left: 8px;
+  padding-inline-start: 8px;
 }
 /* The leading box starts where a row's text does — the field's 8px padding —
    so swatches, curves, numbers and chips share one left edge down the column.
    Flush with the cell, the boxes stood out 8px left of every value beside them. */
 .var-cell > .u-color-swatch,
 .var-cell > .var-ease {
-  margin-left: 8px;
+  margin-inline-start: 8px;
 }
 .var-cell .u-color-swatch {
   width: 22px;
@@ -8673,13 +9088,13 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   border-radius: 5px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  /* Under a colour that does not fill it — a translucent one, or one nothing
+  /* Under a color that does not fill it — a translucent one, or one nothing
      can compute — the checkerboard shows through. */
   background:
     repeating-conic-gradient(rgba(255, 255, 255, 0.22) 0% 25%, transparent 0% 50%) 0 0 / 8px 8px,
     #3a3a3a;
 }
-/* The curve button: the same size and quiet weight as a colour's swatch, so a
+/* The curve button: the same size and quiet weight as a color's swatch, so a
    row with one does not read as busier than a row with the other. */
 .var-ease {
   flex-shrink: 0;
@@ -8726,7 +9141,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   width: 100%;
   height: 26px;
   padding: 0 8px;
-  text-align: left;
+  text-align: start;
   font-size: 11.5px;
   font-family: var(--mono, ui-monospace, monospace);
   background: transparent;
@@ -8796,7 +9211,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   align-items: center;
   gap: 6px;
   height: 24px;
-  padding-right: 6px;
+  padding-inline-end: 6px;
   border-radius: 5px;
   font-size: 11.5px;
   color: var(--text-dim);
@@ -8849,7 +9264,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
+  text-align: start;
 }
 .fb-count {
   font-size: 10px;
@@ -8918,7 +9333,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 .history-section-title {
   flex: 1;
-  text-align: left;
+  text-align: start;
 }
 .history-section-count {
   font-size: 10px;
@@ -9029,7 +9444,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   border: none;
   border-radius: 4px;
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 .history-commit-head:hover {
   background: var(--bg-hover);
@@ -9155,7 +9570,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 
 .history-commit-body {
   grid-column: 2;
-  padding: 2px 8px 12px 6px;
+  padding-block: 2px 12px;
+  padding-inline: 6px 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -9258,7 +9674,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--text-dim);
   font-size: 11px;
 }
@@ -9302,7 +9718,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 /* A word, not a letter: "M" needed explaining, which is a sign it was the
    wrong thing to show. Quiet enough not to lead the row — the file's name is
-   what anyone is reading for — and colour-coded so the kind of change reads
+   what anyone is reading for — and color-coded so the kind of change reads
    before the word does. */
 .file-status {
   font-size: 9.5px;
@@ -9315,25 +9731,205 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   color: var(--text-faint);
   background: var(--surface-2, rgba(255, 255, 255, 0.06));
 }
+/* Git's marks (ui/GitStatus.tsx): `data-git` names what happened, and sets the color its row and badge take. */
+[data-git='conflicted'] {
+  --files-git: var(--git-conflicted);
+}
+[data-git='modified'] {
+  --files-git: var(--git-modified);
+}
+[data-git='deleted'] {
+  --files-git: var(--git-deleted);
+}
+[data-git='renamed'] {
+  --files-git: var(--git-renamed);
+}
+[data-git='added'] {
+  --files-git: var(--git-added);
+}
+[data-git='untracked'] {
+  --files-git: var(--git-untracked);
+}
+[data-git='ignored'] {
+  --files-git: var(--git-ignored);
+}
+.git-badge {
+  /* One width for a letter and a dot, so they stand in one column down the end of the rows. */
+  width: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--files-git);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.git-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* A file's type icon (ui/ElementIcons.tsx, file-type icons): a square box, in its type's color. The color is set on
+   the icon itself, so it holds on a hovered or selected row; git's colors stay on the name and the badge. */
+.file-type-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+[data-file-hue='astro'] {
+  color: var(--file-astro);
+}
+[data-file-hue='blue'] {
+  color: var(--file-blue);
+}
+[data-file-hue='cyan'] {
+  color: var(--file-cyan);
+}
+[data-file-hue='green'] {
+  color: var(--file-green);
+}
+[data-file-hue='grey'] {
+  color: var(--file-grey);
+}
+[data-file-hue='orange'] {
+  color: var(--file-orange);
+}
+[data-file-hue='purple'] {
+  color: var(--file-purple);
+}
+[data-file-hue='red'] {
+  color: var(--file-red);
+}
+[data-file-hue='yellow'] {
+  color: var(--file-yellow);
+}
+
+/* The Git panel's list of changes (features/git/CommitFilePicker.tsx): closed until asked for, then its own bounded
+   scroll, under the commit controls so opening it never moves them. */
+.git-changes-list {
+  max-height: 232px;
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.git-panel-controls .git-change {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: start;
+  white-space: nowrap;
+}
+.git-panel-controls button.git-change:hover,
+.git-panel-controls button.git-change:focus-visible {
+  background: var(--bg-hover);
+}
+.git-change-item {
+  display: flex;
+  align-items: center;
+}
+.git-panel-controls .git-change-item > .git-change {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+/* Discard sits at the row's end and shows on hover and focus for a pointer, always for a finger, which has no hover to
+   find it with. Its fill is the row's: no border, as everywhere in the panel. */
+.git-change-discard {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  opacity: 0;
+}
+.git-change-item:hover .git-change-discard,
+.git-change-discard:focus-visible {
+  opacity: 1;
+}
+.git-change-discard:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+@media (pointer: coarse), (hover: none) {
+  .git-change-discard {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+  }
+  .git-panel-controls .git-change-item > .git-change {
+    min-height: 44px;
+    height: auto;
+  }
+}
+.git-change-icon {
+  display: flex;
+  flex: none;
+  color: var(--text-dim);
+}
+/* The name keeps its room first; the folder takes what is left and is cut at its end. */
+.git-change-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.git-change[data-git] .git-change-name {
+  color: var(--files-git);
+}
+.git-change[data-git='deleted'] .git-change-name {
+  text-decoration: line-through;
+}
+.git-change-folder {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+/* The colors of the Files panel's marks: one meaning, one color, wherever a file is listed. */
 .file-status.s-A {
-  color: var(--green);
-  background: rgba(48, 193, 88, 0.14);
+  --file-status-color: var(--git-added);
 }
 .file-status.s-M {
-  color: var(--accent);
-  background: var(--accent-soft);
+  --file-status-color: var(--git-modified);
 }
 .file-status.s-D {
-  color: var(--red);
-  background: rgba(255, 69, 58, 0.14);
+  --file-status-color: var(--git-deleted);
 }
 .file-status.s-R,
 .file-status.s-C {
-  color: var(--text-dim);
+  --file-status-color: var(--git-renamed);
 }
 .file-status.s-U {
-  color: #ffcb6b;
-  background: rgba(255, 203, 107, 0.14);
+  --file-status-color: var(--git-conflicted);
+}
+.file-status.s-A,
+.file-status.s-M,
+.file-status.s-D,
+.file-status.s-R,
+.file-status.s-C,
+.file-status.s-U {
+  color: var(--file-status-color);
+  background: color-mix(in srgb, var(--file-status-color) 15%, transparent);
 }
 
 .history-commit-actions {
@@ -9355,7 +9951,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   opacity: 1;
 }
 .history-hash {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: 10px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
@@ -9436,7 +10032,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   padding: 6px 4px;
   background: none;
   border: none;
-  text-align: left;
+  text-align: start;
   font-size: 11px;
 }
 .history-branch-name {
@@ -9477,7 +10073,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   width: 100%;
   background: none;
   border: none;
-  text-align: left;
+  text-align: start;
 }
 .history-file-open > svg {
   flex-shrink: 0;
@@ -9527,6 +10123,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   font-size: 12px;
 }
 .history-diff-scroll {
+  /* A diff is code: its gutters and lines read left to right whatever the interface language. */
+  direction: ltr;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -9562,8 +10160,8 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   background: rgba(255, 69, 58, 0.12);
 }
 .history-diff-number {
-  padding-right: 10px;
-  text-align: right;
+  padding-inline-end: 10px;
+  text-align: end;
   color: var(--text-faint);
   user-select: none;
 }
@@ -9577,7 +10175,16 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   color: var(--red);
 }
 .history-diff-code {
-  padding-right: 16px;
+  padding-inline-end: 16px;
+}
+/* The words that changed inside an edited line (ui/DiffCode.tsx): a stronger fill of the line's own color. */
+.history-diff-line.added .history-diff-word {
+  background: rgba(48, 193, 88, 0.3);
+  border-radius: 2px;
+}
+.history-diff-line.deleted .history-diff-word {
+  background: rgba(255, 69, 58, 0.3);
+  border-radius: 2px;
 }
 
 /* Branch rows keep their actions visible. Hover-revealed icons meant that
@@ -9620,7 +10227,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
 }
 
 .branch-parked {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: 10px;
   letter-spacing: 0.02em;
   padding: 1px 6px;
@@ -9666,7 +10273,7 @@ body:has(#stacki-canvas-text-editor[data-shared='variable']) .node-outline.sel .
   font-weight: 400;
   color: var(--text-faint);
   font-family: var(--mono, ui-monospace, monospace);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .var-custom-input {
   width: 100%;
@@ -9726,7 +10333,8 @@ textarea::selection {
      default in this app, which as a grid item put "New variable" in the middle
      of the name column instead of at the start of it. It lines up with the
      glyphs of the variables above it. */
-  padding: 2px 4px 2px 0;
+  padding-block: 2px;
+  padding-inline: 0 4px;
   background: transparent;
   justify-self: start;
   justify-content: flex-start;
@@ -9773,7 +10381,7 @@ textarea::selection {
   background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -9855,7 +10463,7 @@ textarea::selection {
   color: var(--text);
   font-size: 11px;
   line-height: 1.45;
-  text-align: left;
+  text-align: start;
   pointer-events: none;
 }
 .fluid-tip-more {
@@ -9956,7 +10564,8 @@ textarea::selection {
   align-items: center;
   gap: 6px;
   /* Right padding clears the close button, which the panel positions itself. */
-  padding: 8px 40px 8px 8px;
+  padding-block: 8px;
+  padding-inline: 8px 40px;
   font-family: var(--font);
   font-size: 12px;
 }
@@ -9984,7 +10593,7 @@ textarea::selection {
   font-size: 12px;
 }
 .cm-editor .cm-panels .cm-panel.cm-search input[name='search'] {
-  padding-left: 28px;
+  padding-inline-start: 28px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' \
 viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
 %3Ccircle cx='7' cy='7' r='4.25'/%3E\
@@ -10068,7 +10677,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
 /* The close ×, which the panel pins to its top-right corner. */
 .cm-editor .cm-panels .cm-panel.cm-search [name='close'] {
   top: 8px;
-  right: 8px;
+  right: 8px; /* physical: inside LTR code editor */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -10163,8 +10772,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
 .term-resize {
   position: absolute;
   top: 0;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   height: 5px;
   z-index: 3;
   cursor: ns-resize;
@@ -10178,7 +10786,8 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px 5px 10px;
+  padding-block: 5px;
+  padding-inline: 10px 8px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
 }
@@ -10275,8 +10884,11 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
    padding on the terminal element itself would be counted as usable columns
    and the last one would be clipped. */
 .term-host {
+  /* Terminal output is code: it reads left to right whatever the interface language. */
+  direction: ltr;
   height: 100%;
-  padding: 6px 4px 6px 10px;
+  padding-block: 6px;
+  padding-inline: 10px 4px;
 }
 .term-host .xterm {
   height: 100%;
@@ -10287,7 +10899,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
 
 .term-scroll-btn {
   position: absolute;
-  right: 18px;
+  inset-inline-end: 18px;
   bottom: 12px;
   width: 26px;
   height: 26px;
@@ -10328,7 +10940,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   accent-color: var(--accent);
   position: absolute;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   z-index: 2;
 }
 
@@ -10347,7 +10959,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .asset-batch-actions button {
   padding: 5px 7px;
@@ -10376,11 +10988,6 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   pointer-events: none;
 }
 .asset-batch-progress,
-.asset-batch-notice {
-  padding: 8px 12px;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
 .asset-compression-dialog {
   width: min(480px, calc(100vw - 32px));
 }
@@ -10417,7 +11024,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
 
 .panel-header .asset-select-link {
   padding: 4px 6px;
-  margin-right: 4px;
+  margin-inline-end: 4px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -10484,7 +11091,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
 }
 .git-pull-label {
   flex: 1;
-  text-align: left;
+  text-align: start;
 }
 .git-branches {
   padding: 0 4px 4px;
@@ -10626,6 +11233,31 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   flex-shrink: 0;
 }
 
+/* The reminder to commit (features/git/GitChipView.tsx). The line once due: an accent dot and the sentence the branch chip shows. The sentence has a column of its own that
+   never outgrows the panel: it wraps under itself, never under the dot, and a word too long for the column breaks
+   rather than sticking out. At the panel's narrowest, every language fits in two lines (commitReminderChromium.test.js). */
+.git-commit-reminder {
+  display: grid;
+  grid-template-columns: 6px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 6px;
+  width: 100%;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+/* The dot sits on the middle of the first line. */
+.git-commit-reminder::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-top: calc((1.45em - 6px) / 2);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 /* Keep the main action prominent while file selection stays within the same row. */
 .git-commit-action-row {
   display: flex;
@@ -10646,9 +11278,10 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   flex: none;
 }
 
-/* The optional commit type sits under the full-width message, with its scope
-   and breaking toggle beside it once a type is picked. With no type the picker
-   fills the row; with one it stays narrow so the scope has room. */
+/* The optional commit type sits under the full-width message and fills its row.
+   Once a type is picked, the scope and breaking switch take the next row: the
+   panel is too narrow to fit a readable scope beside the picker, and with no
+   type neither field means anything, so the default form stays one row. */
 .git-commit-type-row {
   display: flex;
   align-items: center;
@@ -10659,21 +11292,23 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   flex: 1;
   min-width: 0;
 }
-.git-commit-type-row > .git-commit-type:not(:only-child) {
-  flex: none;
-  width: 92px;
+.git-commit-details-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
 }
-.git-commit-type-row > .git-commit-scope {
+.git-commit-details-row > .git-commit-scope {
   flex: 1;
   min-width: 0;
 }
-.git-commit-type-row > .check-row {
+.git-commit-details-row > .git-commit-breaking {
   flex: none;
-  margin: 0;
 }
-.git-commit-scope-error {
-  color: var(--red);
-  margin: 0;
+/* A refused scope or branch name takes the error look: a fill, never a border. The reason arrives as a toast. */
+.git-commit-scope[aria-invalid='true'],
+.git-branch-editor .git-create-branch input[aria-invalid='true'] {
+  background: rgba(255, 69, 58, 0.18);
 }
 /* What will be committed, quiet beside the fields that set it. */
 .git-commit-preview {
@@ -10686,11 +11321,9 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   white-space: nowrap;
 }
 
-.page-rename-error {
-  color: var(--red);
-  font-size: 12px;
-  min-height: 18px;
-  margin-top: 6px;
+/* A refused field takes the error look (a fill, never a border); the reason arrives once as a toast, never as a row under it. */
+.modal-body input[aria-invalid='true'] {
+  background: rgba(255, 69, 58, 0.18);
 }
 
 /* A panel whose render failed (src/ui/PanelBoundary.tsx): what broke and a way
@@ -10730,14 +11363,16 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   position: relative;
   flex: 1;
   min-width: 0;
-  padding: 9px 0 0 9px;
-  margin: -9px 0 0 -9px;
+  padding-block: 9px 0;
+  padding-inline: 9px 0;
+  margin-block: -9px 0;
+  margin-inline: -9px 0;
 }
 .attr-name-field > .bind-handle,
 .attr-name-field > .bind-handle:hover:not(:disabled),
 .attr-name-field > .bind-handle.on {
   top: 9px;
-  left: 9px;
+  inset-inline-start: 9px;
   bottom: auto;
   width: 12px;
   height: 12px;
@@ -10761,7 +11396,7 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   padding: 4px 8px;
   border-radius: 6px;
   /* Solid: the chip sits over the page, and a translucent purple let the button and words beneath show through it.
-     The tint is composed onto the dark panel colour (purple 28% over #1c1c1e) so it keeps the data chips' purple. */
+     The tint is composed onto the dark panel color (purple 28% over #1c1c1e) so it keeps the data chips' purple. */
   background: #3f3763;
   color: #c4afff;
   font-size: 11px;
@@ -10776,12 +11411,6 @@ viewBox='0 0 16 16' fill='none' stroke='%23999999' stroke-width='1.5'%3E\
   font-size: 11px;
 }
 .canvas-source-cue-uses {
-  /* A solid colour for the quieter count, never opacity: the chip stays opaque throughout. */
+  /* A solid color for the quieter count, never opacity: the chip stays opaque throughout. */
   color: #b3a0ee;
-}
-
-/* A data chip in a Navigator row: the chip keeps its own purple (never restyled); the row only lets it shrink. */
-.structure-node .label .data-chip {
-  vertical-align: middle;
-  margin: 0;
 }

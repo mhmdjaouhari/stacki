@@ -11,17 +11,29 @@ import { createPortal } from 'react-dom';
 import { assert } from '../../shared/core/assert';
 import { useTranslate } from '../lib/i18n/useTranslate';
 import { centralIcon } from './central/CentralIcon';
-import { info as centralInfo } from './central/centralGeometry';
-import { tooltipHost, tooltipPointBelow, useDelayedPlacement, type TooltipPoint } from './delayedTooltip';
+import { help as centralHelp, info as centralInfo } from './central/centralGeometry';
+import { tooltipAnchor, tooltipHost, useDelayedPlacement, type TooltipAnchor } from './delayedTooltip';
+import FittedTooltip from './FittedTooltip';
 import './infoHint.css';
 
 const InfoIcon = centralIcon(centralInfo, 12);
+// The '?' mark: for a setting whose effect needs explaining ("what does this do?"), where the (i) adds detail.
+const HelpIcon = centralIcon(centralHelp, 12);
 
-export default function InfoHint({ text }: { readonly text: string }) {
+export default function InfoHint({
+  text,
+  label,
+  mark = 'info',
+}: {
+  readonly text: string;
+  /** Which mark: (i) for more detail, '?' for a setting whose effect is not obvious from its label. */
+  readonly mark?: 'info' | 'help';
+  /** The button's own name, when it says what it explains ("More about Tools"); "More information" by default. */ readonly label?: string | undefined;
+}) {
   assert(text.length > 0, 'InfoHint: the explanation is not empty');
   const translate = useTranslate();
   const descriptionId = useId();
-  const tip = useDelayedPlacement(placeTipBelow);
+  const tip = useDelayedPlacement(measureAnchor);
   const button = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -29,8 +41,11 @@ export default function InfoHint({ text }: { readonly text: string }) {
         ref={button}
         type="button"
         className="settings-info"
-        aria-label={translate('settings.info.label')}
+        aria-label={label ?? translate('settings.info.label')}
         aria-describedby={descriptionId}
+        // An empty tip blanks any `data-tooltip` an ancestor carries: GlobalTooltip reads the nearest one, and would draw a second
+        // tip over this one at the same moment. The name and description stay on the aria attributes.
+        data-tooltip=""
         onMouseEnter={(event) => tip.show(event.currentTarget)}
         onMouseLeave={tip.hide}
         onFocus={(event) => tip.showNow(event.currentTarget)}
@@ -44,22 +59,22 @@ export default function InfoHint({ text }: { readonly text: string }) {
           }
         }}
       >
-        <InfoIcon />
+        {mark === 'help' ? <HelpIcon /> : <InfoIcon />}
       </button>
       <span id={descriptionId} className="info-hint-text">
         {text}
       </span>
       {tip.value !== undefined &&
         createPortal(
-          <div className="rail-tooltip below settings-info-tip" style={tip.value} role="tooltip" aria-hidden="true">
+          <FittedTooltip className="settings-info-tip" role="tooltip" hidden anchor={tip.value}>
             {text}
-          </div>,
+          </FittedTooltip>,
           tooltipHost(button.current ?? undefined),
         )}
     </>
   );
 }
 
-function placeTipBelow(element: HTMLElement): TooltipPoint {
-  return tooltipPointBelow(element.getBoundingClientRect());
+function measureAnchor(element: HTMLElement): TooltipAnchor {
+  return tooltipAnchor(element.getBoundingClientRect());
 }

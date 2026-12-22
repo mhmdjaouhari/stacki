@@ -110,7 +110,7 @@ export function RemoteDocumentActions(props: Props) {
         type="button"
         className="primary"
         disabled={!draft || blockers.length > 0 || busy !== undefined}
-        title={blockers.length > 0 ? translate('cmsRemote.actions.fixBeforePublishing', { problems: blockers.join('\n') }) : undefined}
+        data-tooltip={blockers.length > 0 ? translate('cmsRemote.actions.fixBeforePublishing', { problems: blockers.join('\n') }) : undefined}
         onClick={() => void act('publish')}
       >
         {busy === 'publish' ? translate('cmsRemote.actions.publishing') : translate(draft ? 'cmsRemote.actions.publish' : 'cmsRemote.status.published')}
@@ -158,18 +158,18 @@ function HistoryDialog(
         <>
           <div className="modal-header cms-modal-header">
             <span>{translate('cmsRemote.actions.history')}</span>
-            <button className="ghost" title={translate('ui.close')} onClick={close}>
+            <button className="ghost" data-tooltip={translate('ui.close')} aria-label={translate('ui.close')} onClick={close}>
               <CloseIcon size={12} />
             </button>
           </div>
           <div className="modal-body remote-cms-history-body">
             {error && <ErrorToast message={error} />}
             {revisions === undefined && (
-              <div className="remote-cms-note">
+              <div className="remote-cms-loading">
                 <SkeletonRows count={3} />
               </div>
             )}
-            {revisions?.length === 0 && !error && <p className="remote-cms-note">{translate('cmsRemote.actions.noHistory')}</p>}
+            {revisions?.length === 0 && !error && <p className="remote-cms-empty">{translate('cmsRemote.actions.noHistory')}</p>}
             {revisions?.map((revision, index) => (
               <RevisionRow key={revision.id} revision={revision} current={index === 0} onRestore={() => void restore(revision, close)} />
             ))}

@@ -9,6 +9,8 @@ import { cssEditorIndentExtensions } from './cssEditorIndent';
 import { lockedEdgeExtensions, type CodeEditorLockedEdges } from '../../../ui/codeEditorLockedEdges';
 import { type CodeVariableScope } from '../model/codeVariableScope';
 import { useCodeVariables } from './CodeVariables';
+import { useCodeChips } from '../codeChips/CodeChips';
+import { snippetTarget, useFieldFormat } from '../../../ui/codeFormat/fieldFormat';
 import './CssCodeEditor.css';
 
 type CodeEditorLanguage = 'css';
@@ -71,6 +73,8 @@ const SELECTION_BACKGROUND_SELECTOR = '.cm-selectionBackground, ' + '&.cm-focuse
 const codeEditorTheme = EditorView.theme(
   {
     '&': {
+      // CSS reads left to right whatever the interface language, so the editor never mirrors.
+      direction: 'ltr',
       width: '100%',
       color: 'var(--color-text-primary)',
       backgroundColor: 'var(--color-bg-surface)',
@@ -82,7 +86,7 @@ const codeEditorTheme = EditorView.theme(
       caretColor: 'var(--color-text-primary)',
     },
     '.cm-cursor': {
-      borderLeftColor: 'var(--color-text-primary)',
+      borderLeftColor: 'var(--color-text-primary)', // physical: caret inside LTR code editor
     },
     // Matches the selection used everywhere else; CodeMirror paints its own
     // layer instead of using ::selection.
@@ -99,7 +103,7 @@ const codeEditorTheme = EditorView.theme(
     '.cm-searchMatch.cm-searchMatch-selected': {
       backgroundColor: 'rgba(255, 214, 10, 0.16)',
       // A ring rather than a heavier fill: CodeMirror also SELECTS the current
-      // match, and two washes over each other came out a muddy third colour.
+      // match, and two washes over each other came out a muddy third color.
       outline: '1px solid rgba(255, 214, 10, 0.9)',
       outlineOffset: '-1px',
     },
@@ -187,8 +191,21 @@ export function CodeEditor({
 }: CodeEditorProps) {
   const codeVariables = useCodeVariables(variables, { readOnly });
   const variableExtension = codeVariables.extension;
+  // A rule or a declaration list is the CSS Code section's; it draws chips. A single value (the
+  // clip-path editor's own code) is already inside the editor a chip would open, and draws none.
+  // The typed chooser is this editor's own (useCodeVariables above), so the chips leave it out.
+  const codeChips = useCodeChips(variables.kind === 'declarations' ? 'stylesheet' : undefined, { typing: 'elsewhere' });
+  const chipExtension = codeChips.extension;
   const prefixLength = lockedEdges?.prefixLength ?? 0;
   const suffixLength = lockedEdges?.suffixLength ?? 0;
+  // Format (Shift+Alt+F) with the project's formatter: rules as a stylesheet, a declaration list inside a rule. A field
+  // with locked edges or no edits formats nothing: its locked text is not the field's to rewrite (docs/formatting.md).
+  const formatExtension = useFieldFormat((text) => {
+    if (readOnly || prefixLength > 0 || suffixLength > 0 || language !== 'css') {
+      return undefined;
+    }
+    return snippetTarget(text.includes('{') ? 'css' : 'declarations', 'css');
+  });
   const extensions = useMemo(() => {
     const highlights = tokenHighlights
       .filter((highlight) => highlight.from >= 0 && highlight.to > highlight.from && highlight.to <= value.length)
@@ -197,18 +214,41 @@ export function CodeEditor({
     const locked = lockedEdgeExtensions({ prefixLength, suffixLength });
     const wrapping = lineOverflow === 'wrap' ? [EditorView.lineWrapping] : [];
     if (!highlights.length) {
-      return [...codeEditorExtensions[language], ...wrapping, variableExtension, ...locked, ...selectionExtensions, ...extraExtensions];
+      return [
+        ...codeEditorExtensions[language],
+        ...wrapping,
+        variableExtension,
+        chipExtension,
+        formatExtension,
+        ...locked,
+        ...selectionExtensions,
+        ...extraExtensions,
+      ];
     }
     return [
       ...codeEditorExtensions[language],
       ...wrapping,
       variableExtension,
+      chipExtension,
+      formatExtension,
       ...locked,
       highlightDecorations(highlights),
       ...selectionExtensions,
       ...extraExtensions,
     ];
-  }, [language, lineOverflow, onSelectionChange, prefixLength, suffixLength, tokenHighlights, value.length, variableExtension, extraExtensions]);
+  }, [
+    language,
+    lineOverflow,
+    onSelectionChange,
+    prefixLength,
+    suffixLength,
+    tokenHighlights,
+    value.length,
+    variableExtension,
+    chipExtension,
+    formatExtension,
+    extraExtensions,
+  ]);
 
   // The frame holds the bind dot in the editor's top-left corner, shown on
   // hover as it is over every value field (embed-editor_varconnect's rules).
@@ -230,6 +270,7 @@ export function CodeEditor({
         aria-label={ariaLabel}
       />
       {codeVariables.overlay}
+      {codeChips.overlay}
     </div>
   );
 }

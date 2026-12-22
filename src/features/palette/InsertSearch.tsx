@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useScrolledSlice } from '../../ui/growingSlice';
 import { segmentIndicatorStyle, useSegmentIndicator } from '../../ui/segmentIndicator';
 import { assert } from '../../../shared/core/assert';
 import { LIMITS } from '../../../shared/core/limits';
@@ -8,11 +9,12 @@ import { HTML_TAGS } from '../../editor/elementSchemas';
 import type { TrailingSlash } from '../../editor/pageState';
 import { rankInsertItems, tagSearchText } from '../../lib/insertRank';
 import { ASTRO_ASSETS } from './astroAssets';
-import { useAddableComponents } from './componentVisibility';
+import { useOfferedComponents } from './componentVisibility';
 import { insertFolderOf, type InsertFolderKey } from './insertFolders';
-import { insertResultsMax, insertView, moveHighlight, type GridMove, type InsertTab } from './insertGrid';
+import { insertBatch, insertView, moveHighlight, type GridMove, type InsertTab } from './insertGrid';
 import type { InsertItem } from './insertItem';
 import { previewStoreFor, tileId, tileRequests } from './previewTiles';
+import { InsertPlacementTip, PLACEMENT_REASON_ID } from './InsertPlacementTip';
 import { InsertCard, InsertHints, InsertPills, InsertRow, type InsertPreviewHost } from './InsertCards';
 import { INSERT_TAB_DEFAULT, loadInsertFolder, loadInsertTab, saveInsertFolder, saveInsertTab } from './insertPreferences';
 import type { AppsEmpty } from './InsertAppRows';
@@ -63,9 +65,6 @@ const TABS_WITH_APPS: ReadonlyArray<TabEntry> = [...TABS, { key: 'apps', labelKe
 /** What the palette lists: something to insert, an app to open, or a marketplace app to show in the Apps panel. */
 type PaletteEntry = InsertItem | PaletteAppItem | PaletteMarketplaceItem;
 
-/** Rows the list tabs show, as before the grid: a row is cheap to scroll past, and typing narrows the rest. */
-const listResultsMax = 60;
-
 const GRID_KEYS: Readonly<Record<string, GridMove>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
 // Quick-insert palette (⌘F / ⌘E / ⌘K): fuzzy-searches components, HTML tags, and
@@ -102,6 +101,8 @@ export default function InsertSearch(props: InsertSearchProps) {
   const translate = useTranslate();
   const { query, setQuery, tab, setTab, pickFolder, highlight, setHighlight, listRef, view } = state;
   const highlighted = view.shown[highlight];
+  const refusal = highlighted === undefined || highlighted.type === 'app' || highlighted.type === 'marketplace' ? undefined : props.placementOf?.(highlighted);
+  const placementReason = refusal === undefined ? undefined : translate(refusal.messageKey, refusal.params);
   const onWarm = props.onWarm;
   useEffect(() => {
     if (highlighted !== undefined && highlighted.type !== 'app' && highlighted.type !== 'marketplace') {
@@ -124,7 +125,7 @@ export default function InsertSearch(props: InsertSearchProps) {
     props.devUrl === undefined || props.projectKey === undefined
       ? undefined
       : previewStoreFor(props.projectKey, { devURL: props.devUrl, resolvePreviewURL: props.resolvePreviewURL });
-  const host: InsertPreviewHost = { devURL: props.devUrl, store };
+  const host: InsertPreviewHost = { devURL: props.devUrl, store, projectKey: props.projectKey };
   // Only Components is a grid of live previews; the other tabs are the plain list, which reads faster for tags and names.
   const grid = tab === 'components';
   const paletteRef = useRef<HTMLDivElement>(null);
@@ -145,7 +146,7 @@ export default function InsertSearch(props: InsertSearchProps) {
         <InsertTabs tabs={state.tabs} tab={tab} onPick={setTab} />
         {view.folders !== undefined && <InsertPills pills={view.folders.pills} selected={view.folders.selected} onPick={pickFolder} />}
         <div className={`insert-results ${grid ? 'insert-results-grid' : ''}`} ref={listRef}>
-          {view.shown.map((item, i) => {
+          {view.shown.slice(0, state.drawn).map((item, i) => {
             const key = insertItemKey(item);
             const select = () => choose(item);
             const hover = () => {
@@ -160,9 +161,10 @@ export default function InsertSearch(props: InsertSearchProps) {
               return <InsertMarketplaceRow key={key} app={item.app} first={first} highlighted={i === highlight} onHover={hover} onOpen={select} />;
             }
             const refusal = props.placementOf?.(item);
+            const describedBy = refusal !== undefined && i === highlight ? PLACEMENT_REASON_ID : undefined;
             const shownItem =
               !grid || item.card === undefined ? (
-                <InsertRow key={key} item={item} highlighted={i === highlight} onHover={hover} onInsert={select} />
+                <InsertRow key={key} item={item} highlighted={i === highlight} describedBy={describedBy} onHover={hover} onInsert={select} />
               ) : (
                 <InsertCard
                   key={key}
@@ -173,11 +175,12 @@ export default function InsertSearch(props: InsertSearchProps) {
                   scrollRoot={listRef}
                   onVisible={state.reportVisible}
                   showFolder={view.folders?.selected === undefined}
+                  describedBy={describedBy}
                   onHover={hover}
                   onInsert={select}
                 />
               );
-            // An item with no valid place here stays listed but dimmed, and says why below (never a native tooltip).
+            // An item with no valid place here stays listed but dimmed, and says why in a tooltip on the row while it is highlighted.
             return refusal === undefined ? (
               shownItem
             ) : (
@@ -186,26 +189,12 @@ export default function InsertSearch(props: InsertSearchProps) {
               </div>
             );
           })}
+          {state.more && <div className="insert-sentinel" ref={state.sentinelRef} aria-hidden="true" />}
           {view.shown.length === 0 && <InsertEmpty state={state} onClose={onClose} />}
         </div>
-        <InsertPlacementNote
-          refusal={highlighted === undefined || highlighted.type === 'app' || highlighted.type === 'marketplace' ? undefined : props.placementOf?.(highlighted)}
-        />
+        <InsertPlacementTip reason={placementReason} listRef={listRef} highlight={highlight} />
         {grid && <InsertHints />}
       </div>
-    </div>
-  );
-}
-
-/** The reason the highlighted item cannot go where the page's selection points; nothing when it can. */
-function InsertPlacementNote({ refusal }: { readonly refusal: PlacementMessage | undefined }) {
-  const translate = useTranslate();
-  if (refusal === undefined) {
-    return undefined;
-  }
-  return (
-    <div className="insert-placement-note" role="status">
-      {translate(refusal.messageKey, refusal.params)}
     </div>
   );
 }
@@ -324,8 +313,9 @@ function useInsertSearch({ components, allowSlot, projectKey, apps, devUrl, trai
   // card must not make the list slide under the pointer.
   const movedBy = useRef<'keyboard' | 'pointer'>('keyboard');
 
-  // The components this role may add: hidden ones leave the results, the counts and the folder pills together.
-  const addable = useAddableComponents(components);
+  // What search offers this role: a hidden component leaves the results, the counts and the folder pills together,
+  // for an admin too, who adds it from the Components panel instead.
+  const addable = useOfferedComponents('search', components);
   const allItems = useMemo(() => insertItems(addable, { allowSlot }), [addable, allowSlot]);
   const appList = apps?.list;
   // The apps this role may open, as search rows; none while they load, or when the role has no Apps panel.
@@ -351,12 +341,13 @@ function useInsertSearch({ components, allowSlot, projectKey, apps, devUrl, trai
       return insertView(ranked, tab, { chosen: folder, present: folders });
     }
     const market = tab === 'apps' && /\S/.test(query) ? rankInsertItems(marketplaceItems, query) : [];
-    const shown: readonly PaletteEntry[] = [...ranked, ...market].slice(0, listResultsMax);
+    const shown: readonly PaletteEntry[] = [...ranked, ...market];
     return { shown, folders: undefined };
   }, [allItems, appItems, marketplaceItems, folders, query, tab, folder]);
   const appsEmpty = tab === 'apps' ? appsEmptyState(appList, appItems.length) : undefined;
   const emptyActions = useMemo(() => (appsEmpty?.kind === 'none' && apps !== undefined ? paletteAppsActions(apps, role) : []), [appsEmpty?.kind, apps, role]);
 
+  const slice = useScrolledSlice(`${tab}|${query}|${folder ?? ''}`, view.shown.length, insertBatch);
   useEffect(() => {
     movedBy.current = 'keyboard';
     setHighlight(0);
@@ -381,7 +372,6 @@ function useInsertSearch({ components, allowSlot, projectKey, apps, devUrl, trai
       } else {
         next.delete(key);
       }
-      assert(next.size <= insertResultsMax, 'Only shown cards can be visible');
       return next;
     });
   }, []);
@@ -393,16 +383,20 @@ function useInsertSearch({ components, allowSlot, projectKey, apps, devUrl, trai
       return;
     }
     const store = previewStoreFor(projectKey, { devURL: devUrl, resolvePreviewURL });
-    const shown = view.shown.filter(isInsertItem).flatMap((item) => (item.card !== undefined && item.preview !== undefined ? [item.preview] : []));
+    const shown = view.shown
+      .slice(0, slice.shown)
+      .filter(isInsertItem)
+      .flatMap((item) => (item.card !== undefined && item.preview !== undefined ? [item.preview] : []));
     const visibleIds = new Set(
       view.shown
+        .slice(0, slice.shown)
         .filter(isInsertItem)
         .filter((item) => visibleKeys.has(insertItemKey(item)))
         .flatMap((item) => (item.preview === undefined ? [] : [tileId(item.preview)])),
     );
     store.request(tileRequests(shown, devUrl, trailingSlash ?? 'ignore', visibleIds));
     store.prioritize(new Map([...visibleIds].map((id) => [id, 'visible' as const])));
-  }, [view.shown, visibleKeys, projectKey, devUrl, trailingSlash, resolvePreviewURL]);
+  }, [view.shown, slice.shown, visibleKeys, projectKey, devUrl, trailingSlash, resolvePreviewURL]);
 
   return {
     query,
@@ -417,6 +411,10 @@ function useInsertSearch({ components, allowSlot, projectKey, apps, devUrl, trai
     setHighlight,
     listRef,
     view,
+    drawn: slice.shown,
+    more: slice.more,
+    sentinelRef: slice.sentinelRef,
+    reveal: slice.reveal,
     reportVisible,
     noteMove: (by: 'keyboard' | 'pointer') => {
       movedBy.current = by;
@@ -494,7 +492,9 @@ function listKey(event: React.KeyboardEvent, state: InsertState): void {
   const last = rows - 1;
   if (last >= 0) {
     const current = Math.min(state.highlight, last);
-    state.setHighlight(event.key === 'ArrowDown' ? Math.min(current + 1, last) : Math.max(current - 1, 0));
+    const target = event.key === 'ArrowDown' ? Math.min(current + 1, last) : Math.max(current - 1, 0);
+    state.reveal(target + 1);
+    state.setHighlight(target);
   }
 }
 
@@ -511,7 +511,9 @@ function gridKey(event: React.KeyboardEvent, state: InsertState): void {
   const count = state.view.shown.length;
   if (count > 0) {
     const current = Math.min(state.highlight, count - 1);
-    state.setHighlight(moveHighlight(current, count, move));
+    const target = moveHighlight(current, count, move);
+    state.reveal(target + 1);
+    state.setHighlight(target);
   }
 }
 

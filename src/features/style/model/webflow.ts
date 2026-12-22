@@ -279,6 +279,11 @@ function styleSources(): EmbedSource[] {
 // to cross — opening a component swaps the model, and the sources are read
 // from whatever is open.
 export async function scanPage(): Promise<PageScan> {
+  return scanPageNow();
+}
+
+/** scanPage without the wait: the tree and the sources are read from the model in memory. */
+export function scanPageNow(): PageScan {
   const { parentByKey, childrenByKey, elementByKey } = buildTreeMaps();
   return {
     parentByKey,
@@ -319,6 +324,11 @@ function buildTreeMaps() {
     }
   });
   return { parentByKey, childrenByKey, elementByKey };
+}
+
+/** A source's document parsed from text already in hand, the same way a read parses it. */
+export function documentFromCode(source: EmbedSource, code: string): EmbedDocument {
+  return documentForSource(source, code);
 }
 
 function documentForSource(source: EmbedSource, code: string): EmbedDocument {
@@ -433,14 +443,12 @@ type FileWriteLane = {
 // Lanes are per file path, so two documents over one file still write in turn.
 // Bounded by the files the panel edits; a lane is dropped once its tail is idle.
 const fileWriteLanes = new Map<string, FileWriteLane>();
-const FILE_WRITE_LANES_MAX = 1_000;
 
 function fileWriteLane(path: string): FileWriteLane {
   const existing = fileWriteLanes.get(path);
   if (existing !== undefined) {
     return existing;
   }
-  assert(fileWriteLanes.size < FILE_WRITE_LANES_MAX, 'fileWriteLane: one lane per edited file');
   const lane: FileWriteLane = { tail: Promise.resolve(), waiting: undefined };
   fileWriteLanes.set(path, lane);
   return lane;
@@ -625,8 +633,13 @@ export async function writeFirstStyleBlock(
 // Undo/redo rewrites a stylesheet behind the panel's back, so the doc it will
 // write from next has to be brought back in step — otherwise the next edit
 // would serialize the stale AST and quietly resurrect what was just undone.
-const docsReloaded = new Set<() => void>();
-export function onDocsReloaded(listener: () => void): () => void {
+/** A source an undo or redo rewrote, and the text it holds now. */
+export interface ReloadedSource {
+  readonly key: string;
+  readonly code: string;
+}
+const docsReloaded = new Set<(reloaded: ReloadedSource) => void>();
+export function onDocsReloaded(listener: (reloaded: ReloadedSource) => void): () => void {
   docsReloaded.add(listener);
   return () => {
     docsReloaded.delete(listener);
@@ -647,9 +660,31 @@ async function writeStyleFileAndReload(embedDocument: EmbedDocument, path: strin
   // read — for a component file that means re-splitting its markup, not
   // treating the whole file as one region of CSS.
   embedDocument.replaceWith(documentForSource(embedDocument.source, text));
+  assert(embedDocument.code === text, 'writeStyleFileAndReload: the document holds the text written');
+  const reloaded: ReloadedSource = { key: embedDocument.source.key, code: text };
   for (const listener of docsReloaded) {
-    listener();
+    listener(reloaded);
   }
+}
+
+/**
+ * Bring the panel's own documents for a reloaded source up to the text it holds now, and say how many were read again.
+ * An undo step keeps the document its write was made from, and a background read since then replaces that object in
+ * the panel with a fresh one: reloading only the step's copy left the panel drawing the value from before the undo.
+ */
+export function adoptReload(docs: readonly EmbedDocument[], reloaded: ReloadedSource): number {
+  let adopted = 0;
+  for (const embedDocument of new Set(docs)) {
+    if (embedDocument.source.key === reloaded.key) {
+      if (embedDocument.code !== reloaded.code) {
+        embedDocument.replaceWith(documentForSource(embedDocument.source, reloaded.code));
+        adopted += 1;
+      }
+      assert(embedDocument.code === reloaded.code, 'adoptReload: every document of the source holds its text');
+    }
+  }
+  assert(adopted <= docs.length, 'adoptReload: at most one read per document');
+  return adopted;
 }
 
 /**

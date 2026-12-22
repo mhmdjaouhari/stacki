@@ -1,6 +1,15 @@
 import { assert } from '../../../vendor/stacki/shared/core/assert';
-import { forwardsRest, parseSlots, rootTag, defaultSlotInline } from '../../../vendor/stacki/electron/parse/astroComponentApi';
-import { componentSchema } from '../components/componentSchema';
+import {
+  forwardsRest,
+  parseExtendsTag,
+  parseSlots,
+  rootTag,
+  defaultSlotInline,
+  htmlPropsOf,
+  rendersHtml,
+} from '../../../vendor/stacki/electron/parse/astroComponentApi';
+import { inlineHtmlPropsOf } from '../../../vendor/stacki/electron/parse/htmlPropHosts';
+import { componentSchemaAndForwards } from '../components/componentSchema';
 import { numericStyleBindings } from '../preview/numericStyleBindings';
 
 const ENTRIES_MAX = 128;
@@ -90,14 +99,24 @@ async function readOptional(file: string, read: (file: string) => Promise<string
 
 async function analyzeComponent(file: string, source: string, read: (file: string) => Promise<string>) {
   const renderTag = rootTag(source);
+  const extendsTag = parseExtendsTag(source);
+  const { fields, forwards } = await componentSchemaAndForwards(file, source, read);
   return {
-    fields: await componentSchema(file, source, read),
+    fields,
+    // Where its props go, by import specifier: the scan resolves them over every component (componentForwards.ts).
+    forwards,
     slots: parseSlots(source),
     numericStyles: numericStyleBindings(source),
     slotText: defaultSlotInline(source),
     // A `...rest` spread on Astro.props: its instances take free-form attributes,
     // as Desktop's scan reads it (electron/properties/propDefaults.ts).
     hasRest: forwardsRest(source),
+    setHtml: rendersHtml(source),
+    htmlProps: htmlPropsOf(source),
+    // Those whose HTML lands where only inline content is valid, as Desktop's scan reads them (htmlPropHosts.ts).
+    inlineHtmlProps: inlineHtmlPropsOf(source),
+    // The tag Props takes its attributes from (`extends HTMLAttributes<"img">`), which instances are checked against.
+    ...(extendsTag === undefined ? {} : { extendsTag }),
     ...(renderTag === undefined ? {} : { renderTag }),
   };
 }

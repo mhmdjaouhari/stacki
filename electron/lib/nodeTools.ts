@@ -89,6 +89,7 @@ export function nodeDirectoryGuesses(home: string) {
         path.join(home, '.local/bin'),
         path.join(home, '.npm-global/bin'),
         path.join(home, 'n/bin'),
+        path.join(home, '.bun/bin'), // Bun's own installer
       ];
   // Version managers keep one directory per version — take the newest, so a
   // project needing a modern Node still gets one.
@@ -244,8 +245,48 @@ export function run(cmd: string, args: readonly string[], cwd: string, options: 
   });
 }
 
+/**
+ * What every git child process is told about its surroundings. Why each one:
+ * - `LC_ALL=C` and `LANGUAGE=C`: the modules that read git's answers match its English wording ("not fully merged", "would be
+ *   overwritten"); on a machine set to another language those matches silently stop working and a question turns into a raw error.
+ * - `GIT_TERMINAL_PROMPT=0`: no terminal exists to answer a credential prompt, so git must fail with a reason instead of waiting out the timeout.
+ * - `GIT_EDITOR=true`, `GIT_MERGE_AUTOEDIT=no`: nothing may open an editor nobody is sitting at.
+ * - `GIT_OPTIONAL_LOCKS=0`: a status read must not take the index lock, or the polling panel races the user's own commit into `index.lock`.
+ */
+const GIT_ENVIRONMENT = {
+  LC_ALL: 'C',
+  LANGUAGE: 'C',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_EDITOR: 'true',
+  GIT_MERGE_AUTOEDIT: 'no',
+  GIT_OPTIONAL_LOCKS: '0',
+} as const;
+
+/** Both streams of a failed git command, the tail kept: hooks and signing tools print their verdict last. */
+function gitFailureText(error: Error & { stdout?: unknown; stderr?: unknown }): string {
+  const parts = [error.stderr, error.stdout].map((stream) => (typeof stream === 'string' ? stream.trim() : '')).filter((stream) => stream.length > 0);
+  const joined = parts.join('\n');
+  return joined.length > MAIN_LIMITS.gitMessageCharsMax ? `…${joined.slice(-MAIN_LIMITS.gitMessageCharsMax)}` : joined;
+}
+
 export async function git(projectPath: string, args: readonly string[], options: ExecFileOptions = {}) {
-  return run('git', args, projectPath, options);
+  try {
+    return await run('git', args, projectPath, {
+      maxBuffer: MAIN_LIMITS.gitOutputBytesMax,
+      ...options,
+      env: { ...(options.env ?? process.env), ...GIT_ENVIRONMENT },
+    });
+  } catch (error: unknown) {
+    // execFile's message is "Command failed: git <every argument>", which quotes a whole commit message and path list at the person.
+    // The streams carry git's own words, so they replace it; `stdout`, `stderr`, `code` and `killed` stay for the code that matches them.
+    if (error instanceof Error) {
+      const words = gitFailureText(error);
+      if (words.length > 0 && error.message.startsWith('Command failed:')) {
+        error.message = words;
+      }
+    }
+    throw error;
+  }
 }
 
 export async function findFreePort(start: number): Promise<number> {
@@ -261,7 +302,33 @@ export async function findFreePort(start: number): Promise<number> {
       return port;
     }
   }
+  // Windows (Hyper-V, WSL, Docker) can reserve a block of hundreds of ports at once, so a search that
+  // starts inside one never leaves it. Ports the system hands out itself are never in a reserved block.
+  const assigned = await findSystemAssignedPort();
+  if (assigned !== undefined) {
+    return assigned;
+  }
   throw new Error('No available preview port within the search limit');
+}
+
+// One port chosen by the operating system, or undefined when it refuses; other socket failures propagate.
+function findSystemAssignedPort(): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EADDRINUSE' || error.code === 'EACCES') {
+        resolve(undefined);
+      } else {
+        reject(error);
+      }
+    });
+    server.once('listening', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : undefined;
+      server.close(() => resolve(port));
+    });
+    server.listen(0, '127.0.0.1');
+  });
 }
 
 export function findFreePortProbe(port: number): Promise<boolean> {
@@ -285,28 +352,56 @@ export function findFreePortProbe(port: number): Promise<boolean> {
   });
 }
 
-export function stopProcessTree(proc: ChildProcess | undefined) {
+/** How a tree is stopped, handed in so the Windows way is tested on any machine. */
+export interface ProcessTreeHost {
+  readonly platform: NodeJS.Platform;
+  /** Starts Windows' `taskkill` on the tree under `processId`; it answers with `exit` or `error`. */
+  readonly taskkill: (processId: number) => Pick<ChildProcess, 'on'>;
+}
+
+const PROCESS_TREE_HOST: ProcessTreeHost = {
+  platform: process.platform,
+  taskkill: (processId) => spawn('taskkill', ['/pid', String(processId), '/T', '/F'], { windowsHide: true }),
+};
+
+type StoppableProcess = Pick<ChildProcess, 'pid' | 'exitCode' | 'signalCode' | 'kill'>;
+
+function stopProcessAlone(proc: StoppableProcess): void {
+  try {
+    proc.kill('SIGTERM');
+  } catch {
+    /* already gone */
+  }
+}
+
+function stopProcessTreeWindows(proc: StoppableProcess, processId: number, host: ProcessTreeHost): void {
+  // Windows gives an ended process's id to the next one that asks: `/T /F` on it would end a stranger's tree.
+  if (typeof proc.exitCode === 'number' || typeof proc.signalCode === 'string') {
+    return;
+  }
+  const taskkill = host.taskkill(processId);
+  taskkill.on('error', () => stopProcessAlone(proc));
+  // A taskkill that ran and refused (access denied, a tree it could not walk) raises no `error`, only this code.
+  taskkill.on('exit', (code) => {
+    if (code !== 0) {
+      stopProcessAlone(proc);
+    }
+  });
+}
+
+export function stopProcessTree(proc: StoppableProcess | undefined, host: ProcessTreeHost = PROCESS_TREE_HOST) {
   if (!proc?.pid) {
     return;
   }
   try {
-    if (isWin) {
-      spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {
-        try {
-          proc.kill('SIGTERM');
-        } catch {
-          /* already gone */
-        }
-      });
+    if (host.platform === 'win32') {
+      stopProcessTreeWindows(proc, proc.pid, host);
     } else {
+      // The group outlives its leader, so it is signalled even when the process itself has ended.
       process.kill(-proc.pid, 'SIGTERM');
     }
   } catch {
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      /* already gone */
-    }
+    stopProcessAlone(proc);
   }
 }
 
@@ -323,6 +418,9 @@ export function spawnAstroServer(projectPath: string, localBin: string, args: re
     // Vite and Astro together, including CLIs that launch another process.
     detached: !isWin,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...extraEnvironment, FORCE_COLOR: '0', NO_COLOR: '1' },
+    // ASTRO_DEV_BACKGROUND keeps the server this process: Astro >= 7 otherwise forks a detached one when it finds an
+    // AI agent's variables in the environment (Stacki started from an agent's shell). Nothing hears that one exit, so
+    // a dead preview went unnoticed and left the canvas blank (docs/canvas-recovery.md).
+    env: { ...process.env, ...extraEnvironment, ASTRO_DEV_BACKGROUND: '1', FORCE_COLOR: '0', NO_COLOR: '1' },
   });
 }

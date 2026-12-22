@@ -3,7 +3,7 @@
 // subsequence, live nodes found past whatever the client added, and only
 // what the two renderings disagree about written.
 
-import { isAnchor, asElement, asText, asComment } from './morphNodes';
+import { isAnchor, MORPH_LIMITS, asElement, asText, asComment } from './morphNodes';
 
 // Never looked inside. A dev stylesheet belongs to Vite, which swaps it in by
 // data-vite-dev-id; an external script re-runs if it is re-inserted, which is
@@ -110,18 +110,27 @@ const EXACT_DIFF_CELLS_MAX = 1_000_000;
 const MYERS_EDITS_MAX = 1024;
 const MYERS_WORK_MAX = 4_000_000;
 
-export function diffChildren(before: readonly string[], after: readonly string[]): DiffOp[] {
+// `identical`, when given, says whether two same-kind nodes are the same node unchanged. Among
+// the ways to line them up, the ones keeping those win: a paragraph inserted before another is
+// a new node, not the old one rewritten into it with the old one rebuilt after it. Why it
+// matters: what a page script did to a node's insides (a heading split into lines) stays on
+// the live node, and the patch cannot reach through it, so
+// pairing a node with the wrong partner showed one node's words under another's class and
+// left the new words off the page until a refresh. Only the exact diff weighs it; lists past
+// its size are lined up by kind alone.
+export function diffChildren(before: readonly string[], after: readonly string[], identical?: (i: number, j: number) => boolean): DiffOp[] {
   const beforeCount = before.length;
   const afterCount = after.length;
   const ops: DiffOp[] = [];
+  const weigh = identical !== undefined && (beforeCount + 1) * (afterCount + 1) <= EXACT_DIFF_CELLS_MAX ? identical : undefined;
   let i = 0;
   let j = 0;
-  while (i < beforeCount && j < afterCount && before[i] === after[j]) {
+  while (i < beforeCount && j < afterCount && before[i] === after[j] && (weigh === undefined || !isElementKey(before[i]) || weigh(i, j))) {
     ops.push([0, i++, j++]);
   }
   if (i < beforeCount && j < afterCount) {
     if ((beforeCount - i + 1) * (afterCount - j + 1) <= EXACT_DIFF_CELLS_MAX) {
-      appendExactDiff(ops, before, after, i);
+      appendExactDiff(ops, before, after, i, weigh);
       return ops;
     }
     appendScalableDiff(ops, before, after, i);
@@ -136,8 +145,24 @@ export function diffChildren(before: readonly string[], after: readonly string[]
   return ops;
 }
 
+const isElementKey = (key: string | undefined): boolean => key?.startsWith('e:') === true;
+
+// What a kept pair is worth to the exact diff. An unchanged node outweighs two pairs of
+// different ones, so that of two swapped siblings one stays as it is and the other is built
+// anew, rather than each being rewritten into the other: what a page script had set on one (an
+// entrance holding it invisible) went to the other's content, and hid it until a refresh.
+const PAIR_WEIGHT = 2;
+const IDENTICAL_PAIR_WEIGHT = 5;
+
 // The exact matrix, from `start` (the lists agree before it), appended to `ops`.
-function appendExactDiff(ops: DiffOp[], before: readonly string[], after: readonly string[], start: number): void {
+function appendExactDiff(
+  ops: DiffOp[],
+  before: readonly string[],
+  after: readonly string[],
+  start: number,
+  identical: ((i: number, j: number) => boolean) | undefined,
+): void {
+  const weightOf = (i: number, j: number): number => (identical?.(i, j) ? IDENTICAL_PAIR_WEIGHT : PAIR_WEIGHT);
   const beforeCount = before.length;
   const afterCount = after.length;
   let i = start;
@@ -153,11 +178,13 @@ function appendExactDiff(ops: DiffOp[], before: readonly string[], after: readon
       continue;
     }
     for (let col = afterCount - start - 1; col >= 0; col--) {
-      currentRow[col] = before[row + start] === after[col + start] ? (next[col + 1] ?? 0) + 1 : Math.max(next[col] ?? 0, currentRow[col + 1] ?? 0);
+      const skipped = Math.max(next[col] ?? 0, currentRow[col + 1] ?? 0);
+      const paired = before[row + start] === after[col + start] ? (next[col + 1] ?? 0) + weightOf(row + start, col + start) : 0;
+      currentRow[col] = Math.max(paired, skipped);
     }
   }
   while (i < beforeCount && j < afterCount) {
-    if (before[i] === after[j]) {
+    if (before[i] === after[j] && (dp[i - start]?.[j - start] ?? 0) === (dp[i - start + 1]?.[j - start + 1] ?? 0) + weightOf(i, j)) {
       ops.push([0, i++, j++]);
       continue; // keep
     }
@@ -438,6 +465,77 @@ function patchClass(live: Element, previous: Element, next: Element): void {
   }
 }
 
+interface Declaration {
+  readonly value: string;
+  readonly priority: string;
+}
+
+// One declaration of a style attribute: a `;` inside quotes or brackets (a data URL, a quoted
+// font name) does not end it.
+const DECLARATION_TEXT = /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:"[^"]*"|'[^']*'|\([^()]*\)|[^()"'])*\)|[^;"'(])+/g;
+
+// A style attribute's declarations in order, or undefined past the bound.
+function declarationsOf(element: Element): Map<string, Declaration> | undefined {
+  const parts = (element.getAttribute('style') || '').match(DECLARATION_TEXT) ?? [];
+  if (parts.length > STYLE_DECLARATIONS_MAX) {
+    return undefined;
+  }
+  const declarations = new Map<string, Declaration>();
+  for (const part of parts) {
+    const colon = part.indexOf(':');
+    if (colon <= 0) {
+      continue;
+    }
+    const written = part.slice(0, colon).trim();
+    const name = written.startsWith('--') ? written : written.toLowerCase();
+    const text = part.slice(colon + 1).trim();
+    const value = text.replace(/\s*!\s*important$/i, '');
+    declarations.set(name, { value, priority: value === text ? '' : 'important' });
+  }
+  return declarations;
+}
+
+const isStyleDeclaration = (value: unknown): value is CSSStyleDeclaration =>
+  typeof value === 'object' && value !== null && 'setProperty' in value && 'removeProperty' in value;
+
+// A style the page has written to as well as the server: only the declarations the two renderings
+// disagree about are written, as classes are merged. Writing the whole attribute took away what a
+// script had put there (a text entrance's `visibility: visible`), which no fresh load is without.
+// False when the page has added nothing, and the attribute is then written as the server wrote
+// it. So is a variant's (the class changed too): what the page set was set for the element it
+// was before.
+function mergeStyle(live: Element, previous: Element, next: Element): boolean {
+  if (live.getAttribute('style') === previous.getAttribute('style')) {
+    return false;
+  }
+  if ((previous.getAttribute('class') || '') !== (next.getAttribute('class') || '')) {
+    return false;
+  }
+  const style: unknown = 'style' in live ? live.style : undefined;
+  const before = declarationsOf(previous);
+  const after = declarationsOf(next);
+  if (!isStyleDeclaration(style) || before === undefined || after === undefined) {
+    return false;
+  }
+  const removed = [...before.keys()].filter((name) => !after.has(name));
+  for (const name of removed) {
+    style.removeProperty(name);
+  }
+  for (const [name, { value, priority }] of after) {
+    const had = before.get(name);
+    // Removing a shorthand takes its longhands with it (`margin`, `margin-top`): those the
+    // server still writes are written again.
+    const swept = removed.some((gone) => name.startsWith(gone + '-'));
+    if (swept || had?.value !== value || had.priority !== priority) {
+      style.setProperty(name, value, priority);
+    }
+  }
+  if (live.getAttribute('style') === '' && !next.hasAttribute('style')) {
+    live.removeAttribute('style');
+  }
+  return true;
+}
+
 // Only where the two renderings disagree. An attribute the client set that the
 // server never mentions is never seen here, so it stays.
 export function patchAttrs(live: Element, previous: Element, next: Element): void {
@@ -452,7 +550,7 @@ export function patchAttrs(live: Element, previous: Element, next: Element): voi
     }
     if (attribute.name === 'class') {
       patchClass(live, previous, next);
-    } else {
+    } else if (attribute.name !== 'style' || !mergeStyle(live, previous, next)) {
       live.setAttribute(attribute.name, attribute.value);
     }
   }
@@ -467,20 +565,21 @@ export function patchAttrs(live: Element, previous: Element, next: Element): voi
     }
     if (attribute.name === 'class') {
       patchClass(live, previous, next);
-    } else {
+    } else if (attribute.name !== 'style' || !mergeStyle(live, previous, next)) {
       live.removeAttribute(attribute.name);
     }
   }
 }
 
-function patchNode(live: Node, previous: Node, next: Node): void {
+// Returns the node now standing where `live` stood: `live` itself, but for words a script re-wrapped.
+function patchNode(live: Node, previous: Node, next: Node): Node {
   // An unchanged server subtree has no patch to contribute. Client code is
   // free to reorder, remove, or clone anything inside it, so descending into
   // that live subtree is both wasted work and actively unsafe: a slider or nav
   // can no longer resemble its server rendering even though the edit happened
   // somewhere else on the page.
   if (previous.isEqualNode(next)) {
-    return;
+    return live;
   }
   if (live.nodeType === 3 || live.nodeType === 8) {
     // Only when the server changed it, and only if the live copy still says
@@ -491,15 +590,19 @@ function patchNode(live: Node, previous: Node, next: Node): void {
     if (liveText && previousData !== undefined && nextData !== undefined && previousData !== nextData && liveText.data === previousData) {
       liveText.data = nextData;
     }
-    return;
+    return live;
   }
   if (!asElement(live) || pinned(live)) {
-    return;
+    return live;
   }
   if (!asElement(previous) || !asElement(next)) {
     // The diff only pairs nodes of equal kind, so reach is impossible; the
     // guard keeps the types truthful rather than encoding a lie about it.
-    return;
+    return live;
+  }
+  refuseStaleMeasurement(live, previous, next);
+  if (rewrappedWords(live, previous, next)) {
+    return replaceRewrapped(live, previous, next);
   }
   patchAttrs(live, previous, next);
   // A change to the element's own attributes (a class, a style, a prop's value) is not
@@ -508,9 +611,169 @@ function patchNode(live: Node, previous: Node, next: Node): void {
   // an entrance), and lining that up with the server's children would fail and reload
   // the page, restarting every animation on it, for an edit that changed one attribute.
   if (sameChildren(previous, next)) {
-    return;
+    return live;
   }
   patchChildren(live, previous, next);
+  reloadChangedMedia(live, previous, next);
+  return live;
+}
+
+// A <video> or <audio> reads its <source> children once, when it starts loading: a source the
+// patch swaps under it changes the markup and nothing else, and the old film plays on where a
+// fresh load shows the new one. A `src` on the element itself loads by itself.
+function reloadChangedMedia(live: Element, previous: Element, next: Element): void {
+  if (live.tagName !== 'VIDEO' && live.tagName !== 'AUDIO') {
+    return;
+  }
+  if (mediaSources(previous) !== mediaSources(next)) {
+    if (canLoad(live)) {
+      live.load();
+    }
+  }
+}
+
+const canLoad = (element: Element): element is Element & { load: () => void } => 'load' in element && typeof element.load === 'function';
+
+function mediaSources(element: Element): string {
+  const sources = Array.from(element.children).filter((child) => child.tagName === 'SOURCE');
+  return JSON.stringify(sources.map((source) => [source.getAttribute('src'), source.getAttribute('type'), source.getAttribute('media')]));
+}
+
+// Words a script wrapped again: split into lines or letters for an entrance, which leaves none of
+// the server's text where the patch looks for it. A change to those words had nowhere to land,
+// so the canvas kept the old ones until a refresh, and the script, putting back the markup it
+// had saved, kept them for good. Only plain words are judged: an element the server filled with
+// text and inline markup, whose live copy still says exactly those words, in other nodes.
+const PHRASING_TAGS: ReadonlySet<string> = new Set(
+  'A ABBR B BDI BDO BR CITE CODE DATA DEL DFN EM I INS KBD MARK Q S SAMP SMALL SPAN STRONG SUB SUP TIME U VAR WBR'.split(' '),
+);
+// Elements read to judge one element's words; longer content is left to the ordinary patch.
+const PHRASING_ELEMENTS_MAX = 512;
+
+function plainWords(element: Element): boolean {
+  const inside = element.getElementsByTagName('*');
+  if (inside.length > PHRASING_ELEMENTS_MAX) {
+    return false;
+  }
+  return Array.from(inside).every((child) => PHRASING_TAGS.has(child.tagName));
+}
+
+const lettersOf = (text: string): string => text.replace(/\s+/g, '');
+const lettersIn = (node: Element): string => lettersOf(node.textContent ?? '');
+
+function rewrappedWords(live: Element, previous: Element, next: Element): boolean {
+  const said = lettersIn(previous);
+  if (said === '' || said === lettersIn(next)) {
+    return false; // Nothing new to say: the script's own wrapping stays.
+  }
+  if (!plainWords(previous) || !plainWords(next)) {
+    return false;
+  }
+  if (lettersIn(live) !== said) {
+    return false; // The script changed the words themselves (a counter, a typed line): its own.
+  }
+  const liveTexts = new Set(Array.from(live.childNodes).flatMap((node) => (asText(node) ? [node.data] : [])));
+  return Array.from(previous.childNodes).some((node) => asText(node) && node.data.trim() !== '' && !liveTexts.has(node.data));
+}
+
+// A new element, not new children: a split keeps hold of the element it split and writes its saved
+// markup back into it when its animation ends, which must reach the old element, no longer on the
+// page. What the page added to the element itself (classes, inline style) comes along.
+function replaceRewrapped(live: Element, previous: Element, next: Element): Element {
+  const made = live.cloneNode(false);
+  if (!isElementNode(made)) {
+    throw Ambiguous(describe(previous) + ', whose words a script wrapped');
+  }
+  patchAttrs(made, previous, next);
+  // A label the split added to say the words it took apart: the old words, over the new ones.
+  const label = made.getAttribute('aria-label');
+  if (label !== null && !previous.hasAttribute('aria-label') && lettersOf(label) === lettersIn(previous)) {
+    made.removeAttribute('aria-label');
+  }
+  for (const child of Array.from(next.childNodes)) {
+    made.appendChild(document.importNode(child, true));
+  }
+  live.replaceWith(made);
+  return made;
+}
+
+const isElementNode = (node: Node): node is Element => asElement(node);
+
+// A page script that sized an element from what it held, once, as it mounted: the
+// patch keeps the size (it is the client's inline style, which the patch never
+// touches) while the variant it measured is replaced, and the canvas shows the new
+// variant at the old variant's size. Reported on swash-labs: its hero script adopts
+// the CTA Button and writes `--pill-w` and `font-size` from the label it finds; a
+// Button written as `main` has no pill label, so it measured 105px, and switching
+// to `pill` put a 183px label in that 105px pill ("LET'S", clipped). A refresh
+// measures the pill and is right. Nothing in the page can be asked to measure
+// again, so the patch cannot reach what a fresh load shows: the reload is the
+// honest answer, and morphClient logs why.
+//
+// Only when all of it holds: the server changed the element's class (a variant,
+// not a text edit) AND what it holds, AND the live element carries an inline
+// sizing declaration the server did not write. A transform or opacity an
+// animation set does not depend on the content, so it is no reason. Neither is a
+// custom property: Button's own pointer handler writes `--_mx` on every hover,
+// and reading that as a measurement reloaded every hovered pill. The hero's
+// measurement also writes `font-size`, which is what this catches.
+const MEASURED_PROPERTIES: ReadonlySet<string> = new Set([
+  'block-size',
+  'font-size',
+  'height',
+  'inline-size',
+  'max-block-size',
+  'max-height',
+  'max-inline-size',
+  'max-width',
+  'min-block-size',
+  'min-height',
+  'min-inline-size',
+  'min-width',
+  'width',
+]);
+// Declarations read from one style attribute; past it, the rest is not read (an
+// inline style that long was not written by a measuring script).
+const STYLE_DECLARATIONS_MAX = 256;
+
+function refuseStaleMeasurement(live: Element, previous: Element, next: Element): void {
+  if ((previous.getAttribute('class') || '') === (next.getAttribute('class') || '')) {
+    return; // Not a variant: the element is still the thing that was measured.
+  }
+  if (sameChildren(previous, next)) {
+    return; // Only its own attributes changed; the measured content did not.
+  }
+  const measured = pageMeasured(live, previous);
+  if (measured === undefined) {
+    return;
+  }
+  throw new Error('the page sized ' + describe(live) + ' (' + measured + ') from markup this edit replaces');
+}
+
+/** The first sizing declaration the live element carries that the server's rendering did not write, if any. */
+export function pageMeasured(live: Element, previous: Element): string | undefined {
+  const served = inlineSizing(previous);
+  for (const [name, value] of inlineSizing(live)) {
+    if (served.get(name) !== value) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+function inlineSizing(element: Element): Map<string, string> {
+  const sizing = new Map<string, string>();
+  const declarations = (element.getAttribute('style') || '').split(';').slice(0, STYLE_DECLARATIONS_MAX);
+  for (const declaration of declarations) {
+    const colon = declaration.indexOf(':');
+    if (colon > 0) {
+      const name = declaration.slice(0, colon).trim().toLowerCase();
+      if (MEASURED_PROPERTIES.has(name)) {
+        sizing.set(name, declaration.slice(colon + 1).trim());
+      }
+    }
+  }
+  return sizing;
 }
 
 function sameChildren(previous: Element, next: Element): boolean {
@@ -527,6 +790,33 @@ function sameChildren(previous: Element, next: Element): boolean {
   return true;
 }
 
+// The editor's own attributes name a node by its place, so they differ for a node that only
+// moved along; they are no part of what makes it the same node.
+const MARKER_ATTRIBUTE_TEXT = / data-avb-[a-z-]+="[^"]*"/g;
+
+// Whether two renderings hold the same element, unchanged. Text and comments never count: blank
+// text is all alike, and weighing it would steer which elements are paired. Each element is
+// written out at most once per list.
+function identicalNodes(before: readonly Node[], after: readonly Node[]): (i: number, j: number) => boolean {
+  const written = new Map<Node, string>();
+  const writtenAs = (element: Element): string => {
+    let markup = written.get(element);
+    if (markup === undefined) {
+      markup = element.outerHTML.replace(MARKER_ATTRIBUTE_TEXT, '');
+      written.set(element, markup);
+    }
+    return markup;
+  };
+  return (i, j) => {
+    const left = before[i];
+    const right = after[j];
+    if (left === undefined || right === undefined || !asElement(left) || !asElement(right)) {
+      return false;
+    }
+    return left.tagName === right.tagName && writtenAs(left) === writtenAs(right);
+  };
+}
+
 export function patchChildren(liveParent: Element, previousParent: Element, nextParent: Element): void {
   const before: Node[] = [];
   for (let node = previousParent.firstChild; node; node = node.nextSibling) {
@@ -538,15 +828,23 @@ export function patchChildren(liveParent: Element, previousParent: Element, next
   }
 
   let live = liveParent.firstChild;
-  const locate = (serverNode: Node): Node => {
+  // A text or comment the server rendered may be gone from the live page: a script that splits a
+  // label into lines or words, or trims the whitespace between its pieces, leaves none of the
+  // server's text nodes. Nothing is left to patch there, which is what "client code that rewrote
+  // this text keeps it" already says (patchNode), so that is a skip. Reloading for it replayed the
+  // page's intro on a prop edit (a Button's arrow inside a script-adopted hero). An element that is
+  // not among the live siblings may have been moved by a script (an adopted hero hands its server
+  // nodes to its own layout): its editor marker finds it wherever it went (relocated). Only an
+  // element found by neither is a reason to give up: patching its neighbour would be a bug.
+  const locate = (serverNode: Node): Node | undefined => {
     const target = findLive(live ?? undefined, serverNode);
-    if (!target) {
-      throw Ambiguous(describe(serverNode));
+    if (!target && asElement(serverNode) && relocated(serverNode) === undefined && !hasMarker(serverNode)) {
+      throw Ambiguous(describe(serverNode) + ' (in ' + describe(liveParent) + ')');
     }
     return target;
   };
 
-  for (const [kind, i, j] of diffChildren(before.map(keyFor), after.map(keyFor))) {
+  for (const [kind, i, j] of diffChildren(before.map(keyFor), after.map(keyFor), identicalNodes(before, after))) {
     if (kind === 0) {
       const previousNode = before[i];
       const nextNode = after[j];
@@ -556,14 +854,27 @@ export function patchChildren(liveParent: Element, previousParent: Element, next
         throw Ambiguous('index gap in diff');
       }
       const target = locate(previousNode);
-      patchNode(target, previousNode, nextNode);
-      live = target.nextSibling;
+      if (target === undefined) {
+        patchAway(previousNode, nextNode, 0);
+        continue;
+      }
+      live = patchNode(target, previousNode, nextNode).nextSibling;
     } else if (kind === -1) {
       const previousNode = before[i];
       if (previousNode === undefined) {
         throw Ambiguous('index gap in diff');
       }
       const target = locate(previousNode);
+      if (target === undefined) {
+        if (asElement(previousNode)) {
+          const moved = relocated(previousNode);
+          if (moved === undefined) {
+            throw Ambiguous(describe(previousNode) + ' (in ' + describe(liveParent) + ')');
+          }
+          moved.remove();
+        }
+        continue;
+      }
       if (live === target) {
         live = target.nextSibling;
       }
@@ -579,9 +890,66 @@ export function patchChildren(liveParent: Element, previousParent: Element, next
   }
 }
 
+// The live element a server element stands for when a script moved it out of its parent: the one
+// element of the page carrying the same editor path (data-avb-p names the file and the node, and the
+// live copy keeps what the server rendered). None or more than one is no answer.
+const MARKER_CHARS_MAX = 2048;
+const elementOf = (node: Node): Element | undefined => (asElement(node) ? node : undefined);
+function markerOf(node: Node): string | undefined {
+  const marker = elementOf(node)?.getAttribute('data-avb-p');
+  return marker !== null && marker !== undefined && marker.length > 0 && marker.length <= MARKER_CHARS_MAX ? marker : undefined;
+}
+function hasMarker(node: Node): boolean {
+  return markerOf(node) !== undefined;
+}
+function relocated(serverNode: Node): Element | undefined {
+  const marker = markerOf(serverNode);
+  if (marker === undefined) {
+    return undefined;
+  }
+  const found = document.querySelectorAll('[data-avb-p="' + marker.replace(/["\\]/g, '\\$&') + '"]');
+  const only = found.length === 1 ? found[0] : undefined;
+  return only !== undefined && only.tagName === elementOf(serverNode)?.tagName ? only : undefined;
+}
+
+// A server element that is not where the server put it. Found by its marker, it is patched where it
+// is. Absent altogether (a script dismantled its parent), what changed lies in its descendants, so
+// they are looked for the same way; a change to the absent element's own attributes or to its list
+// of children has nowhere to land, and that is the reload.
+function patchAway(previous: Node, next: Node, depth: number): void {
+  if (depth > MORPH_LIMITS.domDepthMax) {
+    throw Ambiguous('a subtree nested deeper than the patch walks');
+  }
+  const previousElement = elementOf(previous);
+  const nextElement = elementOf(next);
+  if (previousElement === undefined || nextElement === undefined) {
+    return; // Text or a comment that is gone has nothing to patch.
+  }
+  const moved = relocated(previousElement);
+  if (moved !== undefined) {
+    patchNode(moved, previousElement, nextElement);
+    return;
+  }
+  if (previousElement.isEqualNode(nextElement)) {
+    return;
+  }
+  const before = Array.from(previousElement.childNodes);
+  const after = Array.from(nextElement.childNodes);
+  for (const [kind, i, j] of diffChildren(before.map(keyFor), after.map(keyFor))) {
+    const previousChild = i >= 0 ? before[i] : undefined;
+    const nextChild = j >= 0 ? after[j] : undefined;
+    if (kind === 0 && previousChild !== undefined && nextChild !== undefined) {
+      patchAway(previousChild, nextChild, depth + 1);
+    } else if ((previousChild !== undefined && asElement(previousChild)) || (nextChild !== undefined && asElement(nextChild))) {
+      throw Ambiguous(describe(previousElement) + ' children (' + describe(previousElement) + ' is not on the live page)');
+    }
+  }
+}
+
 const describe = (node: Node): string => {
   if (asElement(node)) {
-    return '<' + node.tagName.toLowerCase() + '>';
+    const className = node.getAttribute('class');
+    return '<' + node.tagName.toLowerCase() + (className ? '.' + className.trim().split(/\s+/).slice(0, 3).join('.') : '') + '>';
   }
   if (asComment(node)) {
     return 'marker ' + node.data;

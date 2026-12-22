@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import VariableConnect from '../VariableConnect';
 import { handleArrowStep } from '../model/numberStep';
-import { commitInPlace } from '../model/commitInPlace';
+import { commitInPlace } from '../model/commitStyleInPlace';
 import useScrub from './useScrub';
 
 // The panel's value field.
@@ -31,7 +31,7 @@ type LiveInputProps = {
   readOnly?: boolean;
   ariaLabel: string;
   placeholder?: string;
-  /** The CSS property being edited — filters the variable picker (a colour
+  /** The CSS property being edited — filters the variable picker (a color
    *  property offers Color variables; a length offers sizes). */
   prop: string;
   /** A unit shown inside the field, after the value (`%`, `deg`). */

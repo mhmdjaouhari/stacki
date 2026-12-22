@@ -2,6 +2,8 @@
 // its add button, a closed filter or sort as a row, and the pop-up its editor
 // opens in, under the row (LoopSettings.tsx).
 
+import PropTip from '../../ui/PropTip';
+import { ErrorToast } from '../../ui/ErrorToast';
 import { useCallback, useLayoutEffect, useState } from 'react';
 import type { ReactNode, RefCallback } from 'react';
 import Popup from '../../ui/Popup';
@@ -59,7 +61,7 @@ export function ListRow(props: {
         type="button"
         className="loop-settings-item-main"
         data-drag-through={props.dragThrough === true ? '' : undefined}
-        title={`${parts.lead} ${parts.rest}`}
+        data-tooltip={`${parts.lead} ${parts.rest}`}
         disabled={props.locked === true}
         aria-expanded={props.open}
         aria-haspopup="dialog"
@@ -68,7 +70,7 @@ export function ListRow(props: {
         <span className="loop-settings-item-lead">{parts.lead}</span>
         <span className="loop-settings-item-rest">{parts.rest}</span>
       </button>
-      <button type="button" className="loop-settings-item-remove" aria-label={props.removeLabel} title={translate('ui.remove')} onClick={props.onRemove}>
+      <button type="button" className="loop-settings-item-remove" aria-label={props.removeLabel} data-tooltip={translate('ui.remove')} onClick={props.onRemove}>
         <TrashIcon size={13} />
       </button>
       {props.open && props.editor !== undefined && (
@@ -175,7 +177,7 @@ export function SectionHeader(props: {
         {props.toggle}
       </span>
       <span className="loop-settings-header-tools">{props.extra}</span>
-      <button type="button" className="loop-settings-add" aria-label={addLabel} title={addLabel} disabled={!props.addable} onClick={props.onAdd}>
+      <button type="button" className="loop-settings-add" aria-label={addLabel} data-tooltip={addLabel} disabled={!props.addable} onClick={props.onAdd}>
         <PlusIcon size={13} />
       </button>
     </div>
@@ -257,11 +259,7 @@ export function CodeBox(props: {
         onChange={setDraft}
         onCommit={commit}
       />
-      {problem !== undefined && (
-        <span className="loop-settings-code-problem" role="alert">
-          {problem}
-        </span>
-      )}
+      <ErrorToast message={problem} />
     </div>
   );
 }
@@ -284,6 +282,20 @@ export function EditorRow(props: { readonly label: string; readonly dot?: ReactN
  * code a list comes through. Folded under Details by default, so the panel
  * reads as controls; opened when someone wants to know.
  */
+// The Details row of a list whose explanation is one sentence: the row stays, and the words
+// are behind its "?" (hover or focus), so nothing is appended under it.
+export function LoopDetailsTip(props: { readonly text: string }) {
+  const translate = useTranslate();
+  return (
+    <div className="loop-lineage">
+      <div className="loop-lineage-toggle">
+        {translate('props.loop.rows.details')}
+        <PropTip text={props.text} />
+      </div>
+    </div>
+  );
+}
+
 export function LoopDetails(props: { readonly children: ReactNode }) {
   const translate = useTranslate();
   const [open, setOpen] = useState(false);

@@ -10,11 +10,16 @@ export const messages = {
   'shell.apps.tooLargeToUndo': '{label}: grande demais para desfazer',
   'shell.canvas.copyDetails': 'Copiar detalhes',
   'shell.canvas.errorShown': 'A página não pode ser exibida: {message}',
+  'shell.canvas.openFailedFile': 'Abrir arquivo',
   'shell.canvas.otherPage':
     'O canvas não está mostrando {file} agora. Ele pode estar mostrando um erro, um redirecionamento ou outra página, então os cliques selecionam a página em vez dos elementos dela.',
   'shell.canvas.outOfStep': 'O canvas não acompanhou seus arquivos a tempo, então esse clique não selecionou nada. Recarregue o canvas para sincronizá-lo.',
   'shell.canvas.recovered': 'Corrigido: a página voltou',
   'shell.canvas.reload': 'Recarregar canvas',
+  'shell.canvas.sectionFailed':
+    'Não foi possível renderizar {name}, então ele aparece como espaço reservado. O resto da página continua funcionando. Erro: {message}',
+  'shell.canvas.sectionsFailed':
+    'Seções que não puderam ser renderizadas: {count}. Elas aparecem como espaços reservados, e o resto da página continua funcionando. Primeiro erro, em {name}: {message}',
   'shell.canvas.tooLarge':
     'Esta página é maior do que o canvas consegue relacionar aos arquivos, então os cliques não conseguem selecionar. Selecione os elementos no Navegador.',
   'shell.canvas.unmarked':
@@ -142,12 +147,12 @@ export const messages = {
   'shell.publish.commitMessage': 'Mensagem do commit',
   'shell.publish.commitPlaceholder': 'Descreva suas alterações',
   'shell.publish.commitTitle': 'Fazer commit das alterações',
-  'shell.publish.preparing': 'Preparando a publicação…',
   'shell.refusal.classAdd': 'O Stacki não conseguiu adicionar a classe “{name}”. Confira o nome da classe e tente de novo.',
   'shell.refusal.elementGone': 'O elemento não existe mais',
   'shell.refusal.noElement': 'Nenhum elemento está selecionado',
   'shell.refusal.notQueued': 'Não foi possível enfileirar a edição',
   'shell.refusal.plainText': 'Texto simples não tem tag para receber uma classe. Clique com o botão direito e use primeiro Converter em.',
+  'shell.codeWindow.closingTag': 'Remova {tag} para salvar. Ele fecha o bloco antes da hora, então suas alterações só serão salvas depois que você o remover.',
   'shell.rejection.anchorAmbiguous': 'O arquivo mudou e vários elementos agora correspondem ao que você editou.',
   'shell.rejection.anchorMoved': 'O elemento que você editou não está mais onde estava.',
   'shell.rejection.couldntApply': 'O Stacki não conseguiu aplicar esta edição. {reason}',

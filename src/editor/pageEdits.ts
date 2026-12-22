@@ -85,6 +85,8 @@ export interface EditGesture {
    * same stream and undo step is replaced by this one. Undefined for a gesture
    * that must go out on its own. */
   readonly stream: string | undefined;
+  /** The node a restatement rewrites whole (nodeGesture): it must be in the page the gesture is sent against. */
+  readonly restates?: string;
 }
 
 /** The bytes a code save is a patch of (step 8). */
@@ -435,10 +437,28 @@ interface GestureSendInput {
 export async function sendGesture(input: GestureSendInput): Promise<GestureSent> {
   const { origin } = input;
   const refOf = (nodeId: string): NodeRef | undefined => nodeRefIn(origin, nodeId);
-  const specialized = input.gesture.request(refOf, origin);
-  if (specialized === undefined || specialized.length === 0) {
+  // A restated node that is not in this reading of the page leaves the page as it is, which reads as nothing left to
+  // write: the edit would be lost without a word. It is refused, and said.
+  const restated = input.gesture.restates;
+  if (restated !== undefined && !nodesById(origin.model.nodes).has(restated)) {
+    return { tag: 'refused', reason: 'anchor-moved', diskChecksum: origin.checksum, replies: [] };
+  }
+  const requested = input.gesture.request(refOf, origin);
+  if (requested === undefined || requested.length === 0) {
     return sendReplacement(input, refOf);
   }
+  // A request is stated when it is sent, against the origin the last reply left, so
+  // it can restate those bytes exactly: a drag that overshoots a clamped end writes
+  // `100%`, then `99%`, then `100%` again, and the queue replaced the unsent `99%`
+  // with the last value, which is what the first write already put on disk. Main
+  // refuses a rewrite that changes nothing, and that refusal read as an editor
+  // error. Nothing is owed the disk for such a request, so it is settled here.
+  const specialized = requested.filter((edit) => !restatesOrigin(origin, edit));
+  if (specialized.length === 0) {
+    recordNoChange(input.record);
+    return { tag: 'applied', replies: [] };
+  }
+  assert(specialized.length <= requested.length, 'Settling restated requests only removes requests');
   // A gesture of several requests is one change to the page: written apart,
   // the dev server renders the page between them (a loop reading a query not
   // declared yet). Written together when main can; one at a time otherwise.
@@ -572,6 +592,31 @@ async function sendRequests(input: GestureSendInput, requests: readonly Edit[]):
   return { tag: 'applied', replies };
 }
 
+/** Whether `edit` restates the origin: a `<style>` or `<script>` node rewritten with
+ * the tag and the contents the origin already holds. Exactly the change main's raw
+ * contents rewrite finds empty (electron/documents/editRequests.ts, rawContentsDraft);
+ * any other request goes to main, which decides it. */
+export function restatesOrigin(origin: PageOrigin, edit: Edit): boolean {
+  if (edit.tag !== 'replace-node') {
+    return false;
+  }
+  const next = edit.node;
+  if (next.kind !== 'raw') {
+    return false;
+  }
+  const previous = nodesById(origin.model.nodes).get(next.id);
+  if (previous?.kind !== 'raw') {
+    return false;
+  }
+  if (previous.inner !== next.inner) {
+    return false;
+  }
+  if (previous.name !== next.name) {
+    return false;
+  }
+  return JSON.stringify([previous.props, previous.attrOrder]) === JSON.stringify([next.props, next.attrOrder]);
+}
+
 /** The smallest stable changed nodes. A changed child suppresses its changed
  * parent, while a structural change (insert, remove, reorder, or move) selects
  * the parent whose child list changed. Main turns each replacement into hunks
@@ -615,6 +660,7 @@ function replacementNode(node: PageNode, depth: number): PageNode {
             children: replacement.children.map((child) => replacementNode(child, depth + 1)),
           };
     case 'map':
+    case 'function':
     case 'branch':
     case 'chunk-group':
       return {

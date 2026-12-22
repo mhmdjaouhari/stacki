@@ -99,7 +99,7 @@
 .embed-editor_tip {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
+  inset-inline-end: 0;
   z-index: var(--z-tooltip);
   width: max-content;
   max-width: 220px;
@@ -110,7 +110,7 @@
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-regular);
   line-height: var(--line-height-normal);
-  text-align: left;
+  text-align: start;
   white-space: normal;
   box-shadow: var(--shadow-md);
   opacity: 0;
@@ -124,49 +124,6 @@
 .embed-editor_save:focus-visible .embed-editor_tip {
   opacity: 1;
   transform: translateY(0);
-}
-
-.embed-editor_pending-note {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-}
-
-/* Native (Webflow class) write couldn't apply and fell back to an embed — shown
-   inline (the status line was retired for the header indicator) so it isn't silent. */
-.embed-editor_fallback-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  line-height: 1.4;
-}
-
-.embed-editor_fallback-dismiss {
-  flex: none;
-  margin-left: auto;
-  padding: 0 var(--space-1);
-  border: 0;
-  background: none;
-  color: inherit;
-  font-size: var(--font-size-xs);
-  line-height: 1.4;
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-.embed-editor_fallback-dismiss:hover {
-  opacity: 1;
 }
 
 /* ── Sections ── */
@@ -364,7 +321,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .embed-editor_section-chevron-btn {
@@ -396,7 +353,7 @@
 
 /* What is inside a section, said at its right edge. Orange = something styles
    this element from another selector; blue = the selector you have picked is
-   one of them. The same two colours as the property labels inside, so the dot
+   one of them. The same two colors as the property labels inside, so the dot
    summarises them instead of being a third thing to learn. */
 .embed-editor_section-dot {
   flex: none;
@@ -449,7 +406,7 @@
 /* The Sizing "…" customize panel — Grow / Shrink / Basis inputs, offset to align
    under the segmented bar (past the fixed label column). */
 .embed-editor_flex-custom {
-  margin-left: calc(var(--embed-editor_size-label-w) + var(--space-3));
+  margin-inline-start: calc(var(--embed-editor_size-label-w) + var(--space-3));
 }
 
 /* ── Layout section (bespoke, conditional on display) ── */
@@ -463,6 +420,8 @@
 /* ── Spacing section (Webflow-style nested margin / padding box) ── */
 
 .embed-editor_spacing {
+  /* Its left box edits margin-left: the sides map to the site's physical CSS, so it never mirrors. */
+  direction: ltr;
   position: relative; /* anchor for the editor popover */
   padding-top: var(--space-2);
 }
@@ -577,7 +536,7 @@
 .embed-editor_spacing-tag {
   position: absolute;
   top: 4px;
-  left: 7px;
+  left: 7px; /* physical: tag inside LTR spacing box */
   z-index: 2;
   font-size: 9px;
   letter-spacing: var(--letter-spacing-wide);
@@ -745,8 +704,7 @@
    an input row for the side, then the shared Reset item. */
 .embed-editor_spacing-popover {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   top: calc(100% + var(--space-2));
   z-index: var(--z-tooltip);
   display: flex;
@@ -899,7 +857,7 @@
   color: var(--color-info);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-xs);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   overflow-wrap: anywhere;
   transition: background var(--transition-fast);
@@ -957,14 +915,14 @@
 
 /* Every input in the style panel sits on the darkest inset (matching the
    Overflow / Display bars), regardless of the surface-context default. Set as the
-   field's colour variable, so focus keeps it rather than falling back to the
+   field's color variable, so focus keeps it rather than falling back to the
    context's own inset (a step lighter, and visibly so on the way in). */
 .embed-editor_rule .u-input {
   --u-input-bg: var(--color-bg-inset);
 }
 
 /* ── Backgrounds section ── */
-/* Reuses the Size section's label column + row grid; only the colour swatch and
+/* Reuses the Size section's label column + row grid; only the color swatch and
    the swatch+input inline row are bespoke. */
 .embed-editor_bg-inline {
   display: flex;
@@ -976,7 +934,7 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Checkerboard-backed swatch: the colour overlay lets transparency show through. */
+/* Checkerboard-backed swatch: the color overlay lets transparency show through. */
 .embed-editor_bg-swatch {
   flex: none;
   width: var(--size-input);
@@ -1020,18 +978,18 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  border-radius: var(--radius-md);
-  /* Blend with the panel and outline the whole group with a border (Webflow's native
-     look) instead of a dark inset fill. */
-  border: var(--border-width-thin) solid var(--color-border-strong);
+  /* Each row is its own filled tile with a small gap between: a fill marks the rows, never a
+     border round the list or a divider between them, as every control in the app is marked. */
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  border: 0;
   background: transparent;
+}
+.embed-editor_bg-layer {
+  border-radius: var(--radius-md);
+  background: var(--color-bg-hover);
   overflow: hidden;
-}
-.embed-editor_bg-layer:not(:last-child) {
-  border-bottom: var(--border-width-thin) solid var(--color-border-default);
-}
-.embed-editor_bg-layer.is-drop-target {
-  box-shadow: inset 0 2px 0 var(--color-border-focus);
 }
 .embed-editor_bg-layer.is-dragging {
   opacity: 0.4;
@@ -1049,7 +1007,7 @@
   transition: background var(--transition-fast);
 }
 .embed-editor_bg-layer-row:hover {
-  background: var(--color-bg-hover);
+  background: var(--color-bg-active);
 }
 /* The whole row opens the layer, not just the label: the button's hit area is
    stretched over the row (padding and gaps included) rather than nesting the icons
@@ -1085,13 +1043,15 @@
   min-width: 0;
   display: flex;
   align-items: center;
+  /* The icon at the row's start and the label after it, whatever reset a button around it has. */
+  justify-content: flex-start;
   gap: var(--space-3);
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--color-text-primary);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 .embed-editor_bg-layer-preview {
   flex: none;
@@ -1195,6 +1155,8 @@
 }
 /* 3×3 position picker. */
 .embed-editor_grad-grid {
+  /* The position grid picks physical left/center/right positions. */
+  direction: ltr;
   flex: none;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1288,6 +1250,8 @@
 }
 /* Stops bar. */
 .embed-editor_grad-bar {
+  /* Stops sit at physical percentages of the gradient, read from pointer x. */
+  direction: ltr;
   position: relative;
   height: 22px;
   border-radius: var(--radius-sm);
@@ -1469,6 +1433,8 @@
   min-width: 0;
 }
 .embed-editor_grad-dial {
+  /* The angle dial draws a CSS angle, which is physical. */
+  direction: ltr;
   position: relative;
   flex: none;
   width: 28px;
@@ -1654,7 +1620,7 @@
    than as the rest of the Ratio answer. */
 .embed-editor_ratio-custom {
   padding-top: var(--space-2);
-  margin-left: calc(var(--embed-editor_size-label-w) + var(--space-3));
+  margin-inline-start: calc(var(--embed-editor_size-label-w) + var(--space-3));
 }
 .embed-editor_ratio-pair {
   display: grid;
@@ -1673,7 +1639,7 @@
   width: 100%;
   font-family: var(--font-family-mono);
   font-size: var(--font-size-sm);
-  text-align: left;
+  text-align: start;
 }
 .embed-editor_ratio-caption {
   font-size: var(--font-size-xs);
@@ -1815,13 +1781,13 @@
   min-width: 0;
 }
 .embed-editor_grid-count:not(.is-expression) .u-input {
-  padding-right: 18px;
+  padding-inline-end: 18px;
 }
 /* ▲▼ steppers pinned inside the field. */
 .embed-editor_grid-count-steppers {
   position: absolute;
   top: 2px;
-  right: 2px;
+  inset-inline-end: 2px;
   bottom: 2px;
   display: flex;
   flex-direction: column;
@@ -1848,7 +1814,7 @@
 /* A track list that is not N equal tracks: the value as text in the stepper's own cell.
    Nothing sits over the text (no steppers here, so no reserved padding either), and a
    value too long for the cell ends in an ellipsis so its start stays readable. Refused
-   text turns the field danger-coloured by background, not border. */
+   text turns the field danger-colored by background, not border. */
 .embed-editor_grid-count.is-expression .u-input {
   text-overflow: ellipsis;
 }
@@ -1857,10 +1823,6 @@
   display: flex;
   flex-direction: column;
   padding-top: var(--space-3);
-}
-.embed-editor_grid-note {
-  padding-top: var(--space-3);
-  color: var(--color-text-tertiary);
 }
 .embed-editor_grid-count.is-invalid .u-input,
 .embed-editor_grid-count.is-invalid .embed-editor_varconnect-editor {
@@ -1887,7 +1849,7 @@
   color: var(--color-text-primary);
   font-family: var(--font-family-sans);
   font-size: var(--font-size-md);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background var(--transition-fast);
 }
@@ -2030,12 +1992,12 @@
    heading sat on the left. Push a trailing control out; never the only thing
    in the row. */
 .embed-editor_grid-section-head > :last-child:not(:first-child) {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 /* …unless the last thing IS a control in the group (the expression toggle,
    with the add hidden while it is open) — then nothing gets pushed out. */
 .embed-editor_grid-section-head > .embed-editor_icon-btn:last-child[aria-pressed] {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 /* GroupLabel (blue/orange/grey) + a greyed track count. */
 .embed-editor_grid-section-title {
@@ -2072,18 +2034,6 @@
 .embed-editor_grid-track.is-open {
   background: var(--color-bg-active);
 }
-/* Drop indicator: a straight, square-ended blue line at the insertion point — not an
-   inset box-shadow, which curves to follow the row's border-radius. */
-.embed-editor_grid-track.is-drop-target::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--color-border-focus);
-  z-index: 1;
-}
 .embed-editor_grid-track.is-dragging {
   opacity: 0.4;
 }
@@ -2104,7 +2054,7 @@
   background: transparent;
   color: var(--color-text-primary);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 .embed-editor_grid-track-glyph {
   flex: none;
@@ -2221,22 +2171,22 @@
   width: 11px;
   height: 11px;
   background: var(--color-bg-surface-raised);
-  border-left: var(--border-width-thin) solid var(--color-border-default);
+  border-left: var(--border-width-thin) solid var(--color-border-default); /* physical: caret placed by measured left */
   border-top: var(--border-width-thin) solid var(--color-border-default);
   transform: translateX(-50%) rotate(45deg);
 }
 .embed-editor_grid-popover.is-above .embed-editor_grid-popover-caret {
   top: auto;
   bottom: -6px;
-  border-left: 0;
+  border-left: 0; /* physical: caret placed by measured left */
   border-top: 0;
-  border-right: var(--border-width-thin) solid var(--color-border-default);
+  border-right: var(--border-width-thin) solid var(--color-border-default); /* physical: caret placed by measured left */
   border-bottom: var(--border-width-thin) solid var(--color-border-default);
 }
-.embed-editor_grid-popover-note {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-  line-height: 1.45;
+.embed-editor_grid-popover-actions {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
 }
 .embed-editor_grid-popover-ok {
   align-self: flex-start;
@@ -2330,23 +2280,6 @@
 .embed-editor_switch-label {
   letter-spacing: -0.01em;
 }
-.embed-editor_grid-warning {
-  display: flex;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--color-warning-bg);
-  border: var(--border-width-thin) solid var(--color-warning-border);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-  line-height: 1.45;
-}
-.embed-editor_grid-warning-icon {
-  flex: none;
-  color: var(--color-warning);
-  margin-top: 1px;
-}
-
 /* Direction: the segmented control fills the row, the dense toggle sits beside it. */
 .embed-editor_grid-direction {
   display: flex;
@@ -2407,6 +2340,8 @@
    the real justify-items (X) / align-items (Y), so it slides to the cell corner and
    fills the axis on Stretch — mirroring Webflow's grid Align widget. */
 .embed-editor_grid-align-preview {
+  /* The preview draws justify-items over physical columns. */
+  direction: ltr;
   position: absolute;
   inset: 0;
   display: grid;
@@ -2446,6 +2381,8 @@
 /* Preview square: a 3×3 click grid beneath a real-flex bar preview. Stretches to
    the height of the two stacked axis dropdowns beside it. */
 .embed-editor_align-box {
+  /* The dots map to physical start/end of the site's flex box. */
+  direction: ltr;
   position: relative;
   flex: 0 0 auto;
   width: 68px;
@@ -2543,7 +2480,7 @@
   min-width: 0;
 }
 .embed-editor_align-axis > .embed-editor_size-label {
-  margin-left: var(--space-2);
+  margin-inline-start: var(--space-2);
 }
 
 /* ── Borders section ── */
@@ -2571,10 +2508,12 @@
    The column gap is wider than the row gap so the left field doesn't run into the
    right pair's corner glyph. */
 .embed-editor_radius-grid {
+  /* Each corner edits a physical corner radius. */
+  direction: ltr;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-2) var(--space-5);
-  margin-left: calc(var(--embed-editor_size-label-w) + var(--space-3));
+  margin-inline-start: calc(var(--embed-editor_size-label-w) + var(--space-3));
 }
 /* One corner: its glyph (a clearable label for that corner) + the length field. */
 .embed-editor_radius-corner {
@@ -2634,6 +2573,8 @@
 
 /* The box widget: top edge, [left | all | right], bottom edge. */
 .embed-editor_border-sides {
+  /* Each side edits a physical border side. */
+  direction: ltr;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2717,6 +2658,8 @@
    Its own selected state rather than the display bar's — that one is drawn by a
    sliding pill, and without the pill `is-selected` would only tint the glyph. */
 .embed-editor_inset-presets {
+  /* Each preset pins to physical top/left/right/bottom. */
+  direction: ltr;
   display: grid;
   grid-template-columns: repeat(9, 1fr);
   gap: var(--space-1);
@@ -2724,7 +2667,7 @@
   /* Line up with the controls rather than the labels — the same offset the
      inset box below already uses, so the two read as one stack under the
      position dropdown instead of three things at three different left edges. */
-  margin-left: calc(var(--embed-editor_size-label-w) + var(--space-3));
+  margin-inline-start: calc(var(--embed-editor_size-label-w) + var(--space-3));
 }
 .embed-editor_inset-preset {
   display: flex;
@@ -2821,10 +2764,6 @@
   opacity: 0.4;
 }
 
-.embed-editor_decl.is-drop-target {
-  box-shadow: 0 -2px 0 var(--color-border-focus);
-}
-
 /* Property name: a blue label (see FieldLabel), never retyped. It doubles as the
    drag handle — press-and-drag reorders, a plain click opens the remove menu. */
 .embed-editor_prop-label {
@@ -2843,7 +2782,7 @@
   /* Long property names wrap within the column instead of overrunning the value. */
   white-space: normal;
   overflow-wrap: anywhere;
-  text-align: left;
+  text-align: start;
 }
 .embed-editor_decl.is-dragging .embed-editor_prop-label .u-field-label {
   cursor: grabbing;
@@ -2882,7 +2821,7 @@
   z-index: 0;
   top: var(--space-1);
   bottom: var(--space-1);
-  left: 0;
+  left: 0; /* physical: indicator moved by measured translateX */
   width: 0;
   border-radius: var(--radius-sm);
   background: var(--surface-control);
@@ -3007,7 +2946,7 @@
   position: absolute;
   z-index: calc(var(--z-modal) + 1);
   top: calc(100% + var(--space-2));
-  right: 0;
+  inset-inline-end: 0;
   min-width: 172px;
   max-width: calc(100vw - var(--space-4));
   display: flex;
@@ -3036,7 +2975,7 @@
   color: var(--color-text-primary);
   font-family: var(--font-family-sans);
   font-size: var(--font-size-md);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background var(--transition-fast);
 }
@@ -3045,6 +2984,12 @@
 }
 .embed-editor_display-menu-item.is-selected {
   color: var(--color-info);
+}
+/* A value's icon (keywordIcons.tsx) leads its row, as the code editor's chip draws it. */
+.embed-editor_display-menu-icon {
+  display: inline-flex;
+  flex: none;
+  margin-inline-end: var(--space-2);
 }
 .embed-editor_display-menu-divider {
   height: 1px;
@@ -3057,7 +3002,7 @@
   position: absolute;
   z-index: calc(var(--z-modal) + 1);
   top: calc(100% + var(--space-2));
-  right: 0;
+  inset-inline-end: 0;
   min-width: 232px;
   display: flex;
   flex-direction: column;
@@ -3097,7 +3042,7 @@
   color: var(--color-text-secondary);
   font-family: var(--font-family-sans);
   font-size: var(--font-size-md);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition:
     background var(--transition-fast),
@@ -3192,7 +3137,7 @@
 /* Indent the inset box (and its popover) to the control column so it's only as wide
    as the Position dropdown above it — not the full panel like the Spacing box. */
 .embed-editor_position > .embed-editor_spacing {
-  margin-left: calc(var(--embed-editor_size-label-w) + var(--space-3));
+  margin-inline-start: calc(var(--embed-editor_size-label-w) + var(--space-3));
 }
 
 .embed-editor_decl.is-add .embed-editor_prop-input,
@@ -3237,7 +3182,7 @@
   font-family: var(--font-family-mono);
   font-size: var(--font-size-xs);
   line-height: var(--line-height-normal);
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3258,7 +3203,7 @@
      below it, so the footer adds no border or top padding of its own. */
 }
 .embed-editor_rule-foot .embed-editor_source {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .embed-editor_rule-foot > .embed-editor_add-btn {
   margin-top: 0;
@@ -3317,7 +3262,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   /* The glyph is full-strength at rest (not a dimmed/faded icon); only the background
-     changes on hover, so the icon itself never shifts opacity/colour. */
+     changes on hover, so the icon itself never shifts opacity/color. */
   color: var(--color-text-secondary);
   cursor: pointer;
   font-size: var(--font-size-md);
@@ -3371,12 +3316,12 @@
   padding-top: var(--space-5);
 }
 .embed-editor_css-code-toggle {
-  padding-right: 0;
+  padding-inline-end: 0;
   padding-bottom: 0;
-  padding-left: 0;
+  padding-inline-start: 0;
   border: 0;
   background: transparent;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .embed-editor_css-code-toggle:hover:not(:disabled),
@@ -3393,7 +3338,7 @@
   color: var(--color-text-primary);
 }
 .embed-editor_css-code-source {
-  margin-left: auto;
+  margin-inline-start: auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3525,7 +3470,7 @@
 
 .embed-editor_errors ul {
   margin: var(--space-3) 0 0;
-  padding-left: var(--space-6);
+  padding-inline-start: var(--space-6);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -3565,13 +3510,43 @@
 }
 /* Right-align the source dropdown within the row. */
 .embed-editor_source-link {
-  margin-left: auto;
+  margin-inline-start: auto;
   min-width: 0;
 }
 .embed-editor_source-prefix {
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   white-space: nowrap;
+}
+
+/* The pin beside the location button while a location is pinned (StyleCard.tsx SourcePinButton):
+   filled while writes go there, outlined and dimmed where this selection cannot take it. One press
+   unpins. Fills on hover and press, never a border. */
+.embed-editor_source-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+.embed-editor_source-pin.is-pinned svg path {
+  fill: currentColor;
+}
+.embed-editor_source-pin.is-not-here {
+  color: var(--color-text-tertiary);
+}
+.embed-editor_source-pin:hover {
+  background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
+}
+.embed-editor_source-pin:active {
+  background: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
 }
 
 /* A spinner beside the (still-usable) source picker while embeds keep fetching. */
@@ -3634,14 +3609,19 @@
   color: var(--color-text-secondary);
   white-space: nowrap;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
+  /* The bar comes only with a long selector, so its room under the text is always there: the line never changes
+     height. The negative margin gives that room back to the layout, so the bar hangs in the space above the selector
+     well, and only the clear edge of its track reaches the well. */
+  height: calc(var(--font-size-sm) * var(--line-height-tight) + var(--scrollbar-size));
+  margin-block-end: calc(-1 * var(--scrollbar-size));
 }
 .embed-editor_element-id.is-empty {
   color: var(--color-text-tertiary);
 }
 /* Resting on the element line shows its parts as chips (ElementTokenPicker),
-   wrapped to the panel's width, each in the colour the panel gives its kind:
+   wrapped to the panel's width, each in the color the panel gives its kind:
    the tag and id grey, classes the class blue, attributes the purple of a
    connected value. The tip is a raised grey, well clear of the black field and
    the panel it opens over, with room around the chips. */
@@ -3754,8 +3734,7 @@
 .embed-editor_head::before {
   content: '';
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   bottom: 100%;
   height: var(--space-5);
   background: var(--bg-panel, var(--color-bg-page));
@@ -3815,12 +3794,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-left: auto;
-}
-.embed-editor_add-query-note {
-  margin: 0;
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-tertiary);
+  margin-inline-start: auto;
 }
 /* What a rename is about to touch — on the same line as the buttons it qualifies,
    at the panel's ordinary label size. It's the one thing on this form that says
@@ -3910,17 +3884,10 @@
   min-width: 0;
   font-size: var(--font-size-xs);
 }
-.embed-editor_aq-preview {
-  margin: 0;
-  min-height: 1rem;
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-tertiary);
-  font-family: var(--font-family-mono);
-  overflow-wrap: anywhere;
-}
-.embed-editor_aq-preview.is-invalid {
-  color: var(--color-danger, #ff9b9b);
-  font-family: var(--font-family-sans);
+/* A custom query the field cannot take: the error tint behind the text, no border; the reason is a toast on commit. */
+.embed-editor_aq-input[aria-invalid='true'] {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 /* The add form wraps (its wrap/nest switch needs the room); the rename form is a
    label and two buttons and stays on one line, the label giving way first. */
@@ -3942,7 +3909,7 @@
 .embed-editor_selectors:has(.embed-editor_selector-add:focus) {
   border-color: var(--color-border-focus);
 }
-/* The well wraps the selector tags; the add input is revealed at its bottom.
+/* The well wraps the selector tags; the add input follows the last one inline.
    Clicking any empty space in it focuses the input. Keeps a min height so the black
    box (on .embed-editor_selectors) holds its shape before any tags load. */
 .embed-editor_selector-well {
@@ -3965,11 +3932,17 @@
   align-items: center;
   gap: var(--space-2);
 }
-/* The add field follows the last chip on a row of its own at the bottom; it never
-   stands between two chips (SelectorPicker.tsx). */
+/* The add field follows the last chip inline and takes the rest of that row; it
+   wraps to a row of its own only when fewer than four characters are left. It is
+   drawn focused or not and stands exactly a chip high, so focusing or leaving it
+   never changes the well's height and nothing below moves under a press. It never
+   stands between two chips (SelectorPicker.tsx). The font is the input's, so `4ch`
+   is four of its characters. */
 .embed-editor_selector-caret-slot {
-  flex: 1 0 100%;
-  min-width: 0;
+  flex: 1 0 4ch;
+  min-width: 4ch;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
 }
 
 /* The well before its chips have been counted. An empty black box reads as "this
@@ -4023,11 +3996,14 @@
    ellipsis. CSS rather than measuring, so the text stays whole in the DOM and refits
    at any width. */
 .embed-editor_selector-chip-text {
+  /* A selector is code: it reads left to right in every interface language. */
+  direction: ltr;
+  unicode-bidi: isolate;
   display: block;
   min-width: 0;
   overflow: hidden;
   direction: rtl;
-  text-align: left;
+  text-align: left; /* physical: rtl ellipsis trick on path */
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4058,8 +4034,8 @@
    describes a project-wide group rather than this element, so it is grey, with
    distinct hover and active steps. A class chip (a class, id or attribute anywhere,
    nested ones included) keeps the blue above, whether or not it is global or
-   inherited: those filter the well, they do not colour it. Text colour is set in
-   every state, so hovering never changes the colour family. */
+   inherited: those filter the well, they do not color it. Text color is set in
+   every state, so hovering never changes the color family. */
 .embed-editor_selector-chip.is-plain:not(.is-pending) {
   background: var(--color-selector-context-bg);
   color: var(--color-text-primary);
@@ -4080,9 +4056,9 @@
    (inComponentMarkup, model/componentMarkup.ts) has a green fill in every state, wherever
    its CSS lives: at rest and on hover with the white text a blue class chip has,
    and selected in the stronger green with white text. Each
-   state names its text colour, because a hover rule that set colour where the rest
+   state names its text color, because a hover rule that set color where the rest
    rule did not painted a grey chip's text green on hover only. A pending chip has no
-   rule yet, so no provenance colour applies to it in any state. */
+   rule yet, so no provenance color applies to it in any state. */
 .embed-editor_selector-chip.is-component:not(.is-pending) {
   background: var(--color-component-tag-bg);
   color: #fff;
@@ -4131,7 +4107,7 @@
 /* The "Inline styles" chip (InlineStyleChip.tsx) is amber in every state, with amber
    text at rest and on hover and white text once picked. Each rule outranks the blue
    rest, hover and active rules above (same specificity or more, later in the file),
-   and names its text colour, so hovering never changes the family. A chip for an
+   and names its text color, so hovering never changes the family. A chip for an
    attribute written as code (`is-code`) keeps the family: only its icon differs. */
 .embed-editor_selector-chip.is-inline:not(.is-active) {
   display: inline-flex;
@@ -4175,7 +4151,7 @@
 }
 
 /* A pending chip holds its empty fill on hover too, against the app-wide button
-   hover (styles.css): a fill only on hover would claim a colour it does not have. */
+   hover (styles.css): a fill only on hover would claim a color it does not have. */
 .embed-editor_selector-chip.is-pending:hover:not(:disabled) {
   background: transparent;
 }
@@ -4201,7 +4177,7 @@
 /* The three selector-chip families (blue class, grey plain, green component) show "styled
    only in another query" in the fill, never in the text: whole-chip opacity washed the text out
    (white at 50% is #808080, about 4:1 on blue and 2:1 on grey), while the green chip beside them,
-   not dimmed, kept full-strength text. Text keeps each family's own colour from the rules above;
+   not dimmed, kept full-strength text. Text keeps each family's own color from the rules above;
    amber (inline) and dashed (pending) chips keep the opacity. */
 .embed-editor_selector-chip.is-dimmed:not(.is-inline):not(.is-pending) {
   opacity: 1;
@@ -4226,7 +4202,7 @@
 }
 .embed-editor_selector-well .embed-editor_selector-add {
   width: 100%;
-  height: 22px;
+  height: var(--embed-editor_chip-h); /* a chip's height: the row never grows for it */
   padding: 0 var(--space-1);
   background: transparent;
   border-radius: 0;
@@ -4238,11 +4214,14 @@
   background: transparent;
   box-shadow: none;
 }
+/* The placeholder shows only with the caret: at rest the well reads as its chips. */
+.embed-editor_selector-well .embed-editor_selector-add:not(:focus)::placeholder {
+  color: transparent;
+}
 .embed-editor_selector-suggest {
   position: absolute;
   top: calc(100% + var(--space-1));
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   /* Sit above the sibling Select controls (`.u-select` is always at --z-modal, +1
      when open) so the list clears the Base/source pickers and the sections below. */
   z-index: calc(var(--z-modal) + 2);
@@ -4268,18 +4247,17 @@
   border-radius: var(--radius-sm, 6px);
   background: transparent;
   color: var(--color-text-primary);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .embed-editor_suggest-item.is-active {
   background: var(--color-info-border);
   color: var(--color-text-primary);
 }
-/* Why Enter left a name in the field: a line of the list, never a row to pick. */
-.embed-editor_suggest-note {
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
+/* A name that cannot be a class: the error tint behind the text, no border; the reason is a toast. */
+.embed-editor_selector-add[aria-invalid='true'] {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 /* The letters a typed query matched (fuzzyRank.ts): a tint behind them, not a
    border, so the name keeps its width and reads as one word. */
@@ -4374,7 +4352,7 @@
   max-width: 96px;
   /* Clip the path from its start so the filename remains identifiable. */
   direction: rtl;
-  text-align: left;
+  text-align: left; /* physical: rtl ellipsis trick on path */
 }
 
 /* Orange property label — set through a selector other than the picked one.
@@ -4392,7 +4370,7 @@
   color: var(--color-prop-orange);
   background: var(--color-prop-orange-bg);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
   transition: background var(--transition-fast);
@@ -4497,7 +4475,7 @@
   max-width: 100px;
   font-family: var(--font-family-mono);
   color: var(--color-text-secondary);
-  margin-left: auto;
+  margin-inline-start: auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4514,7 +4492,7 @@
   color: inherit;
   font-family: inherit;
   cursor: pointer;
-  text-align: left;
+  text-align: start;
   transition:
     background var(--transition-fast),
     opacity var(--transition-fast);
@@ -4716,8 +4694,7 @@
    below the row; a solid overlay surface covers the section beneath it. */
 .embed-editor_more-popover {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   top: calc(100% + var(--space-2));
   z-index: var(--z-tooltip);
   display: flex;
@@ -4777,14 +4754,6 @@
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
 }
-/* Informational footnote (e.g. the skip-ink explainer). */
-.embed-editor_more-note {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-normal);
-  color: var(--color-text-tertiary);
-}
-
 /* ── Breaking row (Word = word-break / Line = white-space) ──
    A static "Breaking" label in the shared label column, then two dropdown cells
    sharing the control area — each a Select stacked over its clickable label. */
@@ -5086,7 +5055,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-3) var(--space-2);
 }
 .embed-editor_type-shadow-open {
   flex: 1 1 auto;
@@ -5099,7 +5069,7 @@
   color: var(--color-text-primary);
   cursor: pointer;
   padding: 0;
-  text-align: left;
+  text-align: start;
 }
 .embed-editor_type-shadow-label {
   font-size: var(--font-size-xs);
@@ -5114,11 +5084,16 @@
   gap: var(--space-3);
   padding: var(--space-4);
 }
+/* A transform or filter function with no controls, shown whole (it may be one long matrix()). */
+.embed-editor_raw-layer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* The fields here are the panel's fields. They used to be dropped to the medium
    control size on the grounds that a full-height input reads chunky beside a thin
    slider — but this editor opens over the panel, a row above the same control at
    its normal size, and the two being different sizes is the thing you notice.
-   Only the swatch keeps a width of its own, so it stays a square of colour. */
+   Only the swatch keeps a width of its own, so it stays a square of color. */
 .embed-editor_type-shadow-editor .u-color-swatch {
   width: var(--size-input);
   height: var(--size-input);
@@ -5144,7 +5119,7 @@
   flex: 0 0 4rem;
   /* The slider's thumb reaches the very end of its track, so the row's own gap left
      it all but touching the field. This is the space between the two controls. */
-  margin-left: var(--space-3);
+  margin-inline-start: var(--space-3);
 }
 
 /* Transform axis label: the Webflow glyph (per axis, per Move/Scale/Rotate/Skew) sits
@@ -5178,7 +5153,7 @@
      which left the icon a few pixels wide beside 34px fields — the one control
      in the row you couldn't see. */
   width: 36px;
-  padding-left: 12px;
+  padding-inline-start: 12px;
 }
 .embed-editor_transform-lock {
   position: relative;
@@ -5195,13 +5170,15 @@
 .embed-editor_transform-lock::before {
   content: '';
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 25%;
   bottom: 25%;
   width: 6px;
   border: 1px solid var(--color-border-default);
-  border-left: none;
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-inline-start: none;
+  border-radius: 0;
+  border-start-end-radius: var(--radius-sm);
+  border-end-end-radius: var(--radius-sm);
 }
 /* Drawn at the size it was drawn for (the glyphs are 16px artboards). `flex:
    none` because the button is a flex row: without it the icon is a shrinkable
@@ -5283,7 +5260,7 @@
    most carefully. */
 /* The value reads right-aligned against the slider beside it. */
 .embed-editor_trans-duration .u-input {
-  text-align: right;
+  text-align: end;
 }
 .embed-editor_trans-easing {
   flex: 1 1 auto;
@@ -5406,6 +5383,8 @@
   fill: #d4d4d4;
 }
 .embed-editor_ease-curve {
+  /* The curve plots time left to right, as CSS easing does. */
+  direction: ltr;
   width: 100%;
   max-width: 300px;
   height: auto;
@@ -5474,6 +5453,43 @@
   flex-direction: column;
   gap: var(--space-4);
 }
+/* The easing editor as a sheet, wherever it opens (the panel's transition row, a code chip, the
+   variables window): never taller than min(560px, the window less 24px), the curve at a fixed compact
+   size at the top, and only the preset list scrolling under it. A sheet sized by the panel's height
+   (PanelSheet.css) was the whole window tall, its presets running off the bottom. Three classes, to
+   outrank both the sheet's own sizing and `.is-framed`.
+
+   Layers, lowest first (the panel kit's scale, tokens.css):
+   | --z-modal       | a panel sheet (PanelSheet.css)                                |
+   | --z-modal + 2   | a layer popover (.embed-editor_layer-popover), the transition |
+   |                 | row's editor among them                                       |
+   | --z-modal + 3   | the easing editor, opened from that popover: above its opener |
+   | --z-tooltip     | the variable picker and tooltips, opened from anything above  |
+   test/renderer/style/codeChipsLayout.test.js holds this order. */
+.panel-sheet.panel-sheet.embed-editor_ease-modal {
+  z-index: calc(var(--z-modal) + 3);
+  max-height: min(560px, calc(100vh - 24px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.panel-sheet.panel-sheet.embed-editor_ease-modal .embed-editor_ease-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.panel-sheet.panel-sheet.embed-editor_ease-modal .embed-editor_ease-main {
+  flex: none;
+}
+.panel-sheet.panel-sheet.embed-editor_ease-modal .embed-editor_ease-curve {
+  max-width: 200px;
+}
+.panel-sheet.panel-sheet.embed-editor_ease-modal .embed-editor_ease-presets {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 .embed-editor_ease-group-title {
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -5539,7 +5555,7 @@
    white with a purple ring. --ee-connect is Webflow's variable-connect purple. */
 /* The rich field stands in for an input, so it wears the same focus ring. Left
    to itself a contentEditable draws the browser's own — which on macOS is the
-   accent colour from System Settings, so the box came up orange, green or
+   accent color from System Settings, so the box came up orange, green or
    whatever the user happens to have chosen. */
 /* The rich field stands in for an <input>, so it shows that input's placeholder
    while it holds nothing. `:has(br:only-child)` covers the filler a browser leaves
@@ -5560,7 +5576,7 @@
   box-shadow: 0 0 0 var(--border-width-default) var(--color-border-focus);
 }
 
-/* Syntax colours for a value edited as code (see lib/css-code.ts). Kept close to
+/* Syntax colors for a value edited as code (see lib/css-code.ts). Kept close to
    the token chips' own palette so a value reads as one thing: the purple is the
    variable's, numbers are the value's own, and everything structural stays quiet.
    Inherited `color` is the fallback for anything untokenised. */
@@ -5596,7 +5612,7 @@
 .cx-important {
   color: var(--color-text-tertiary, #a6a6a6);
 }
-/* The whitespace in a coloured value (see plainHtml in model/cssCode.ts). The
+/* The whitespace in a colored value (see plainHtml in model/cssCode.ts). The
    single-line field is a flex row, which trims the edges of bare text and drops
    whitespace-only text; as an element with `pre` the space keeps its width, so
    `rgb(255 255 255 / 0.09)` never reads `rgb(255255255/0.09)`. */
@@ -5613,7 +5629,7 @@
   --ee-connect: #7c5cff;
   position: absolute;
   top: -4px;
-  left: -1px;
+  inset-inline-start: -1px;
   z-index: var(--z-style-connect);
   display: inline-flex;
   align-items: center;
@@ -5765,7 +5781,7 @@
 
 /* Chips welded together keep a hairline between them now the chip has no margin of its own. */
 .embed-editor_varconnect-token + .embed-editor_varconnect-token {
-  margin-left: 1px;
+  margin-inline-start: 1px;
 }
 
 /* The gap between two chips (see spaceRun). `pre` so the space keeps its width —
@@ -5821,7 +5837,7 @@
 }
 .embed-editor_varpicker-search-icon {
   position: absolute;
-  left: 0.5rem;
+  inset-inline-start: 0.5rem;
   top: 50%;
   transform: translateY(-50%);
   color: var(--color-text-secondary);
@@ -5835,7 +5851,8 @@
   display: block;
   width: 100%;
   height: 1.75rem;
-  padding: 0 0.5rem 0 1.75rem;
+  padding-block: 0;
+  padding-inline: 1.75rem 0.5rem;
   border: 0;
   border-radius: var(--radius-sm);
   /* No fill of its own: it reads as part of the menu surface. */
@@ -5851,7 +5868,7 @@
 .embed-editor_varpicker .embed-editor_varpicker-search:focus {
   outline: none;
 }
-/* The ring is for the keyboard; a click leaves only the colour shift of the icon and text. */
+/* The ring is for the keyboard; a click leaves only the color shift of the icon and text. */
 .embed-editor_varpicker .embed-editor_varpicker-search:focus-visible {
   box-shadow: 0 0 0 0.0625rem var(--color-border-focus);
 }
@@ -5923,7 +5940,7 @@
   padding: 0.5rem 0.625rem 0.375rem;
   border: 0;
   background: transparent;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .embed-editor_varpicker-collection-name {
@@ -6005,7 +6022,7 @@
   background: transparent;
   color: var(--color-text-primary);
   font-size: 0.75rem;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .embed-editor_varpicker-item:hover {
@@ -6049,7 +6066,7 @@
   height: 0.875rem;
   color: var(--color-text-secondary);
 }
-/* A colour variable's swatch, in the icon's place: its resolved fill over a
+/* A color variable's swatch, in the icon's place: its resolved fill over a
    checkerboard, so a translucent value reads as one. */
 .embed-editor_varpicker-item-swatch {
   flex: none;
@@ -6078,7 +6095,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
+  text-align: start;
   /* Secondary, not tertiary: the value is what tells two variables apart, and the
      tertiary grey on the overlay was 4.6:1, readable but dim. Pinned by
      test/renderer/style/variablePickerContrast.test.js. */
@@ -6184,7 +6201,7 @@
 }
 .embed-editor_field-suffix {
   flex: none;
-  padding-right: var(--space-3);
+  padding-inline-end: var(--space-3);
   font-size: var(--font-size-2xs);
   color: var(--color-text-tertiary);
   text-transform: uppercase; /* DEG / % — Webflow shows the unit uppercase */
@@ -6212,7 +6229,7 @@
 .embed-editor_important-badge {
   position: absolute;
   top: -4px;
-  right: -4px;
+  inset-inline-end: -4px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
@@ -6231,7 +6248,7 @@
 /* Inside a spacing label the mark sits after the number, in the flow. */
 .embed-editor_spacing-label .embed-editor_important-badge {
   position: static;
-  margin-left: 1px;
+  margin-inline-start: 1px;
   background: transparent;
   min-width: 0;
   padding: 0;
@@ -6244,4 +6261,11 @@
 }
 .embed-editor_body.is-held {
   pointer-events: none;
+}
+
+/* A wrapper that adds no box of its own: the control inside keeps left-to-right order because its
+   options are physical CSS values (text-align left, center, right). */
+.embed-editor_physical-order {
+  display: contents;
+  direction: ltr;
 }

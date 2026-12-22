@@ -7,7 +7,7 @@ import VariableConnect from './VariableConnect';
 import KeywordConnect, { VariableMenuItem } from './KeywordConnect';
 import { useHighlight } from './model/computedStyle';
 import SegmentPill from './components/SegmentPill';
-import { commitInPlace } from './model/commitInPlace';
+import { commitInPlace } from './model/commitStyleInPlace';
 import { ChevronIcon, MenuItem } from './components/MenuParts';
 import { displayOf, displayText, parseImportant, withImportant, type Display } from './model/styleDisplay';
 import { type Read, type Props, stripImportant, PropLabel, LiveInput } from './BordersKit';
@@ -240,7 +240,7 @@ function StyleSegments({ shown, busy, pick }: { shown: string; busy: boolean; pi
       aria-checked={shown === seg.value}
       className={`embed-editor_display-seg ${shown === seg.value ? 'is-selected' : ''}`}
       disabled={busy}
-      title={seg.ariaLabel}
+      data-tooltip={seg.ariaLabel}
       aria-label={seg.ariaLabel}
       onClick={() => pick(seg.value)}
     >
@@ -407,7 +407,7 @@ export function ColorVariableInput({
   // A live drag writes to the canvas, not to the model this field reads — so the
   // value it emitted is what both show until the model catches up.
   const [shown, noteLive] = useLiveColor(value);
-  // The swatch picks a colour, not the flag: a colour written `!important`
+  // The swatch picks a color, not the flag: a color written `!important`
   // stays so, and the field beside it keeps showing it through the drag.
   const { important } = parseImportant(value);
   return (

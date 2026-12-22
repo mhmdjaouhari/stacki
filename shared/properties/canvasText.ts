@@ -1,6 +1,21 @@
-// Only bounded text values cross the frame boundary. Source ranges stay in the editor.
+// Only text values cross the frame boundary. Source ranges stay in the editor. Nothing is cut by size: a text, a rich
+// text block or a catalog is as large as the page makes it (AGENTS.md rule 11).
+import { PASTE_IMPORT_LIMITS, parsePasteImportImages, type PasteImportImage } from './pasteImport';
 import { digest, list, pathText, record, text } from '../core/boundary';
 import { assert } from '../core/assert';
+import { PLATFORM_LIMITS } from '../core/limits';
+
+/**
+ * Which copy of a loop a text belongs to. The copies are the outermost elements carrying `path` (the loop's component instance,
+ * or the element that prints the item), in document order, and `of` is how many the editor expects. Words repeated by two items
+ * (two cards titled "Global") cannot tell the copies apart, but their position can: copy `index` is item `index`. A frame that
+ * counts another number of copies (a copy hidden by a condition) cannot trust the position and matches by words instead.
+ */
+export interface CanvasTextCopy {
+  readonly path: string;
+  readonly index: number;
+  readonly of: number;
+}
 
 export interface CanvasTextTarget {
   readonly kind: 'element' | 'component';
@@ -38,6 +53,84 @@ export interface CanvasTextTarget {
    * may be changed together with the text beside them, by one selection.
    */
   readonly literal?: true;
+  /**
+   * What Enter types in this text, from its component's editing settings (.stacki/components.json): `line` a line
+   * break, `rich` a new paragraph. Absent: Enter finishes editing, as in a frame older than these settings.
+   */
+  readonly breaks?: CanvasTextBreaks;
+  /** With `breaks: 'rich'`: the page path of the component instance whose blocks the editor edits as rich text. */
+  readonly richRoot?: string;
+  /** The loop copy these words belong to, when they are told apart by position and not by their words. */
+  readonly copy?: CanvasTextCopy;
+}
+
+/** What the canvas `+` makes of the block the caret is in; the host's menu sends it, the frame applies it. */
+export type RichBlockChoice =
+  | { readonly kind: 'block'; readonly block: RichBlockTag }
+  | { readonly kind: 'list'; readonly list: 'ul' | 'ol' }
+  | { readonly kind: 'rule' }
+  | { readonly kind: 'link'; readonly href: string }
+  | { readonly kind: 'media'; readonly media: 'image' | 'video'; readonly address: string };
+export const RICH_BLOCK_TAGS = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre'] as const;
+export type RichBlockTag = (typeof RICH_BLOCK_TAGS)[number];
+/** An address the `+` inserts (an image, a video, a link) is free of markup. */
+
+/** The host's answer to a `+` choice, checked by the frame before it edits anything. */
+export function parseRichBlockRequest(input: unknown): { readonly session: string; readonly choice: RichBlockChoice } | undefined {
+  const data = record(input);
+  if (data['type'] !== 'avb:rich-block') {
+    return undefined;
+  }
+  return { session: pathText(data['session']), choice: parseRichChoice(record(data['choice'])) };
+}
+
+function parseRichChoice(data: Readonly<Record<string, unknown>>): RichBlockChoice {
+  switch (data['kind']) {
+    case 'block': {
+      const block = RICH_BLOCK_TAGS.find((tag) => tag === data['block']);
+      if (block === undefined) {
+        throw new Error('Expected a rich text block tag');
+      }
+      return { kind: 'block', block };
+    }
+    case 'list':
+      if (data['list'] !== 'ul' && data['list'] !== 'ol') {
+        throw new Error('Expected a list kind');
+      }
+      return { kind: 'list', list: data['list'] };
+    case 'rule':
+      return { kind: 'rule' };
+    case 'link':
+      return { kind: 'link', href: richAddress(data['href']) };
+    case 'media':
+      if (data['media'] !== 'image' && data['media'] !== 'video') {
+        throw new Error('Expected image or video');
+      }
+      return { kind: 'media', media: data['media'], address: richAddress(data['address']) };
+    default:
+      throw new Error('Expected a rich text choice');
+  }
+}
+
+function richAddress(input: unknown): string {
+  const value = text(input);
+  if (value.length === 0 || /[\s<>"]/.test(value)) {
+    throw new Error('Expected an address without spaces or markup');
+  }
+  return value;
+}
+
+export const CANVAS_TEXT_BREAKS = ['line', 'rich'] as const;
+export type CanvasTextBreaks = (typeof CANVAS_TEXT_BREAKS)[number];
+
+/** Typed after a line break that ends its line, so the empty line has a caret; never saved. */
+export const CANVAS_LINE_END = '\u200B';
+
+/** Typed canvas words as they are saved: each typed line break without the space that held its empty line open. */
+export function canvasTextWithoutLineEnds(value: string): string {
+  const saved = value.replaceAll('\n' + CANVAS_LINE_END, '\n');
+  assert(saved.length <= value.length, 'Removing line ends never adds characters');
+  return saved;
 }
 
 export interface CanvasTextCatalog {
@@ -46,6 +139,11 @@ export interface CanvasTextCatalog {
   readonly file: string;
   readonly checksum: string;
   readonly targets: readonly CanvasTextTarget[];
+  /**
+   * The rich text instances whose blocks may be typed in, by page path: one with no words (only an image, an empty
+   * paragraph) has no target to find it by.
+   */
+  readonly boxes?: readonly string[];
   /** Data-bound texts a double click cannot edit in place (computed, joined, a call): the frame names them instead of staying silent. */
   readonly blocked?: readonly CanvasTextBlocked[];
 }
@@ -59,12 +157,34 @@ export interface CanvasTextCatalog {
 export interface CanvasTextBlocked {
   readonly key: string;
   readonly path: string;
+  /** For prop text of a component instance: the page instance it belongs to, so the frame marks it while that instance is selected. */
+  readonly scope?: string;
+  /** The loop copy the refusal is of: another copy of the same text may be editable. */
+  readonly copy?: CanvasTextCopy;
 }
 
 /** The words of one text, in a save that changes several at once. */
 export interface CanvasTextRunValue {
   readonly key: string;
   readonly value: string;
+}
+
+/**
+ * Which content a canvas rich text edit is of, said with each of its messages, so the host can apply it to the page as
+ * it is then, whatever catalog it holds by that time.
+ */
+export interface CanvasRichEditName {
+  /** Names the edit from its first draft to its save. */
+  readonly id: string;
+  readonly file: string;
+  /** The page path of the instance (rich), or of the edited words (a line of words). */
+  readonly root: string;
+  readonly breaks: CanvasTextBreaks;
+}
+
+function parseRichEditName(input: unknown): CanvasRichEditName {
+  const data = record(input);
+  return { id: pathText(data['id']), file: pathText(data['file']), root: pathText(data['root']), breaks: parseBreaks(data['breaks']) };
 }
 
 export type CanvasTextEvent =
@@ -82,6 +202,42 @@ export type CanvasTextEvent =
       readonly key: string;
       readonly value: string;
     }
+  /** What the block editor holds while it is open, and the caret's block as element positions; nothing is saved by it. */
+  | {
+      readonly type: 'avb:rich-draft';
+      readonly session: string;
+      readonly key: string;
+      readonly html: string;
+      readonly caret: readonly number[];
+      readonly edit: CanvasRichEditName;
+    }
+  /** The rich text a canvas edit left in a component instance, as HTML the host checks before writing it. */
+  | {
+      readonly type: 'avb:rich-save';
+      readonly session: string;
+      readonly key: string;
+      readonly html: string;
+      readonly edit: CanvasRichEditName;
+      /** The content as the editor opened on it: a save never writes over content that changed since. */
+      readonly base: string;
+    }
+  /**
+   * The images of a paste typed in the block editor, to be saved into the project, and how many it had that are left
+   * out. The host answers each with `avb:rich-image`.
+   */
+  | {
+      readonly type: 'avb:rich-images';
+      readonly session: string;
+      readonly edit: CanvasRichEditName;
+      readonly images: readonly PasteImportImage[];
+      readonly dropped: number;
+    }
+  /** Where the `+` of an empty block goes, in the frame's pixels; absent when the caret is not in one. */
+  | {
+      readonly type: 'avb:rich-plus';
+      readonly session: string;
+      readonly rect?: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
+    }
   /** `reason` is the stable code of `message`, which the editor words in the person's language; the frame has no catalog. */
   | {
       readonly type: 'avb:text-refused';
@@ -91,10 +247,19 @@ export type CanvasTextEvent =
       readonly key?: string | undefined;
     };
 
-export const CANVAS_TEXT_LIMIT = 10_000;
-export const CANVAS_TARGET_LIMIT = 2_000;
-export const CANVAS_RUNS_SAVED_MAX = 100;
-export const CANVAS_BLOCKED_LIMIT = 200;
+/** The longest text there can be: text on the canvas has no limit of its own. */
+export const CANVAS_TEXT_LIMIT = PLATFORM_LIMITS.stringUnitsMax;
+
+function parseRichBox(data: Readonly<Record<string, unknown>>) {
+  const read = (key: string) => {
+    const value = data[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1_000_000) {
+      throw new Error('Expected a finite box coordinate');
+    }
+    return value;
+  };
+  return { x: read('x'), y: read('y'), w: read('w'), h: read('h') };
+}
 
 export function canvasTextValue(input: unknown): string {
   const value = text(input);
@@ -110,28 +275,31 @@ export function parseCanvasTextCatalog(input: unknown): CanvasTextCatalog {
     throw new Error('Expected canvas text catalog');
   }
   const targets = list(parseTarget)(data['targets']);
-  if (targets.length > CANVAS_TARGET_LIMIT) {
-    throw new Error('Too many canvas text targets');
-  }
   return {
     type: 'avb:text-catalog',
     session: pathText(data['session']),
     file: pathText(data['file']),
     checksum: digest(data['checksum']),
     targets,
+    ...(data['boxes'] === undefined ? {} : { boxes: parseBoxes(data['boxes']) }),
     ...(data['blocked'] === undefined ? {} : { blocked: parseBlocked(data['blocked']) }),
   };
 }
 
+function parseBoxes(input: unknown): readonly string[] {
+  return list(pathText)(input);
+}
+
 function parseBlocked(input: unknown): readonly CanvasTextBlocked[] {
-  const blocked = list((entry) => {
+  return list((entry) => {
     const data = record(entry);
-    return { key: pathText(data['key']), path: pathText(data['path']) };
+    return {
+      key: pathText(data['key']),
+      path: pathText(data['path']),
+      ...(data['scope'] === undefined ? {} : { scope: pathText(data['scope']) }),
+      ...(data['copy'] === undefined ? {} : { copy: parseCopy(data['copy']) }),
+    };
   })(input);
-  if (blocked.length > CANVAS_BLOCKED_LIMIT) {
-    throw new Error('Too many blocked canvas texts');
-  }
-  return blocked;
 }
 
 function parseTarget(input: unknown): CanvasTextTarget {
@@ -143,9 +311,6 @@ function parseTarget(input: unknown): CanvasTextTarget {
     throw new Error('Expected nested text flag');
   }
   const siblings = list(pathText)(data['siblings']);
-  if (siblings.length > 100) {
-    throw new Error('Too many protected text siblings');
-  }
   return {
     kind: data['kind'],
     tag: pathText(data['tag']),
@@ -160,7 +325,30 @@ function parseTarget(input: unknown): CanvasTextTarget {
     ...(data['from'] === undefined ? {} : { from: parseFrom(data['from']) }),
     ...(data['segment'] === undefined ? {} : { segment: parseSegment(data['segment']) }),
     ...(data['literal'] === undefined ? {} : { literal: parseLiteral(data['literal']) }),
+    ...(data['breaks'] === undefined ? {} : { breaks: parseBreaks(data['breaks']) }),
+    ...(data['richRoot'] === undefined ? {} : { richRoot: pathText(data['richRoot']) }),
+    ...(data['copy'] === undefined ? {} : { copy: parseCopy(data['copy']) }),
   };
+}
+
+function parseCopy(input: unknown): CanvasTextCopy {
+  const data = record(input);
+  const { index, of } = data;
+  if (typeof index !== 'number' || typeof of !== 'number' || !Number.isSafeInteger(index) || !Number.isSafeInteger(of)) {
+    throw new Error('Expected a loop copy position');
+  }
+  if (of < 1 || index < 0 || index >= of) {
+    throw new Error('Loop copy position out of range');
+  }
+  return { path: pathText(data['path']), index, of };
+}
+
+function parseBreaks(input: unknown): CanvasTextBreaks {
+  const breaks = CANVAS_TEXT_BREAKS.find((value) => value === input);
+  if (breaks === undefined) {
+    throw new Error('Expected what Enter types in canvas text');
+  }
+  return breaks;
 }
 
 function parseLiteral(input: unknown): true {
@@ -177,7 +365,7 @@ function parseFrom(input: unknown): 'slot' | 'prop' {
   return input;
 }
 
-// A text node's position inside its element: bounded like the element's text.
+// A text node's position inside its element: never past the element's text.
 function parseSegment(input: unknown): number {
   if (typeof input !== 'number' || !Number.isSafeInteger(input)) {
     throw new Error('Expected a text segment index');
@@ -186,6 +374,33 @@ function parseSegment(input: unknown): number {
     throw new Error('Text segment index out of range');
   }
   return input;
+}
+
+// A paste whose images are all left out sends none of them, only their count.
+function parseRichImages(input: unknown): readonly PasteImportImage[] {
+  return Array.isArray(input) && input.length === 0 ? [] : parsePasteImportImages(input);
+}
+
+function parseDroppedImages(input: unknown): number {
+  if (typeof input !== 'number' || !Number.isSafeInteger(input) || input < 0) {
+    throw new Error('Canvas paste: expected a count of images');
+  }
+  return input;
+}
+
+/** The host's answer about one pasted image, as the frame reads it; undefined for any other or a malformed message. */
+export function parseRichImageReply(input: unknown): { readonly token: string; readonly address: string | undefined } | undefined {
+  if (typeof input !== 'object' || input === null || !('type' in input) || input.type !== 'avb:rich-image' || !('token' in input)) {
+    return undefined;
+  }
+  const { token } = input;
+  const address = 'address' in input ? input.address : undefined;
+  if (typeof token !== 'string' || token.length > PASTE_IMPORT_LIMITS.tokenCharsMax) {
+    return undefined;
+  }
+  // A saved image's address is one the site serves: rooted, with nothing that could act.
+  const rooted = typeof address === 'string' && address.length <= PASTE_IMPORT_LIMITS.urlCharsMax && /^\/(?!\/)[^\\<>"\u0000-\u001f]*$/.test(address);
+  return { token, address: rooted ? address : undefined };
 }
 
 export function parseCanvasTextEvent(input: unknown): CanvasTextEvent | undefined {
@@ -206,6 +421,38 @@ export function parseCanvasTextEvent(input: unknown): CanvasTextEvent | undefine
         key: pathText(data['key']),
         value: canvasTextValue(data['value']),
       };
+    case 'avb:rich-save':
+      return {
+        type: 'avb:rich-save',
+        session: pathText(data['session']),
+        key: pathText(data['key']),
+        html: richHTML(data['html']),
+        edit: parseRichEditName(data['edit']),
+        base: richHTML(data['base']),
+      };
+    case 'avb:rich-draft':
+      return {
+        type: 'avb:rich-draft',
+        session: pathText(data['session']),
+        key: pathText(data['key']),
+        html: richHTML(data['html']),
+        caret: richCaret(data['caret']),
+        edit: parseRichEditName(data['edit']),
+      };
+    case 'avb:rich-images':
+      return {
+        type: 'avb:rich-images',
+        session: pathText(data['session']),
+        edit: parseRichEditName(data['edit']),
+        images: parseRichImages(data['images']),
+        dropped: parseDroppedImages(data['dropped']),
+      };
+    case 'avb:rich-plus':
+      return {
+        type: 'avb:rich-plus',
+        session: pathText(data['session']),
+        ...(data['rect'] === undefined ? {} : { rect: parseRichBox(record(data['rect'])) }),
+      };
     case 'avb:text-refused':
       return {
         type: 'avb:text-refused',
@@ -218,13 +465,26 @@ export function parseCanvasTextEvent(input: unknown): CanvasTextEvent | undefine
   }
 }
 
+function richHTML(input: unknown): string {
+  return text(input);
+}
+
+function richCaret(input: unknown): readonly number[] {
+  const positions = list(parseSegment)(input);
+  // A block, and an item of a list: the caret's address has no third part.
+  if (positions.length > 2) {
+    throw new Error('Canvas rich text caret has too many parts');
+  }
+  return positions;
+}
+
 function parseRunValues(input: unknown): readonly CanvasTextRunValue[] {
   const values = list((entry) => {
     const data = record(entry);
     return { key: pathText(data['key']), value: canvasTextValue(data['value']) };
   })(input);
-  if (values.length === 0 || values.length > CANVAS_RUNS_SAVED_MAX) {
-    throw new Error('Expected a bounded list of canvas text runs');
+  if (values.length === 0) {
+    throw new Error('Expected a list of canvas text runs');
   }
   return values;
 }

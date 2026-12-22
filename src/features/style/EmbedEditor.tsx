@@ -1,3 +1,4 @@
+import { ErrorToast } from '../../ui/ErrorToast';
 import { ProvenanceEmbedNav } from './ProvenanceList';
 import { type RuleModel } from './model/cascade';
 import { type ScanState, type Phase, SaveIndicator } from './embed/EditorBasics';
@@ -203,9 +204,9 @@ function useEditorElement(editorFoundation: ReturnType<typeof useEditorFoundatio
   const tokenDefault = useTokenDefault(scanState, selectionState, elementTokens);
   const cachedNative = useCachedNative(nativeState);
   useNativeRead(editorRefs, nativeState, tokenDefault, cachedNative);
-  const activeSelectorHook = useActiveSelector(scanState, selectionState, nativeState, elementTokens);
+  const activeSelectorHook = useActiveSelector(scanState, selectionState, nativeState, elementTokens, editorFoundation.inlineState);
   const selectorPick = useSelectorPick(editorRefs, selectionState, elementTokens);
-  const typedSelector = useTypedSelector(editorRefs, selectionState, applyEditHook, selectorPick);
+  const typedSelector = useTypedSelector(editorRefs, selectionState, applyEditHook, selectorPick, elementTokens);
   const focusPropHook = useFocusProp(editorRefs, selectorPick);
   usePseudoRequest(typedSelector, selectorPick, elementTokens, selectionState);
   return {
@@ -234,8 +235,16 @@ function useEditorContexts(
   const querySuggestionsHook = useQuerySuggestions(pendingWrites);
   const embedContexts = useEmbedContexts(selectionState, elementTokens, sourceDocumentHook, contextKeys);
   const wrapperReachHook = useWrapperReach(editorRefs, elementTokens, contextKeys);
-  const styleContextsHook = useStyleContexts(selectionState, nativeState, contextKeys, embedContexts, wrapperReachHook);
-  const nativeTarget = useNativeTarget(selectionState, nativeState, pendingWrites);
+  const styleContextsHook = useStyleContexts(
+    selectionState,
+    nativeState,
+    contextKeys,
+    embedContexts,
+    wrapperReachHook,
+    editorFoundation.inlineState,
+    elementTokens,
+  );
+  const nativeTarget = useNativeTarget(selectionState, nativeState, pendingWrites, styleContextsHook);
   const componentSource = useComponentSource(scanState, nativeState, nativeTarget);
   return {
     componentSource,
@@ -278,7 +287,7 @@ function useEditorResolution(
     pendingWrites,
     selectorPick,
   );
-  const contextChange = useContextChange(selectionState, nativeState, elementTokens, activeSelectorHook, selectorPick, styleContextsHook);
+  const contextChange = useContextChange(selectionState, nativeState, elementTokens, activeSelectorHook, selectorPick, styleContextsHook, inlineState);
   useDefaultUpgrade(selectionState, nativeState, elementTokens, tokenDefault, selectorPick, styleContextsHook);
   return { contextChange, resolvedHook, selectorChipsHook };
 }
@@ -398,7 +407,7 @@ function useEditorSources(
   editorContexts: ReturnType<typeof useEditorContexts>,
   editorResolution: ReturnType<typeof useEditorResolution>,
 ) {
-  const { nativeState, selectionState } = editorFoundation;
+  const { nativeState } = editorFoundation;
   const { openEmbed } = editorRuleEdits;
   const { activeSelectorHook, elementTokens, focusPropHook, selectorPick, typedSelector } = editorElement;
   const { nativeTarget, styleContextsHook } = editorContexts;
@@ -406,7 +415,7 @@ function useEditorSources(
 
   const sourceOptionsHook = useSourceOptions(nativeState, elementTokens, styleContextsHook, nativeTarget, resolvedHook);
   const embedNavHook = useEmbedNav(nativeState, openEmbed, sourceOptionsHook);
-  const selectionCard = useSelectionCard(selectionState, elementTokens, activeSelectorHook, selectorPick, typedSelector, focusPropHook, selectorChipsHook);
+  const selectionCard = useSelectionCard(elementTokens, activeSelectorHook, selectorPick, typedSelector, focusPropHook, selectorChipsHook);
   return { embedNavHook, selectionCard, sourceOptionsHook };
 }
 
@@ -461,7 +470,11 @@ function useEditorCardView(
     sourceOptionsHook,
   );
   const editorView = useEditorView(editorRefs, busyState, scanState, nativeState, elementTokens, embedNavHook, selectionCard, contextCard, sourceCard);
-  const card = useInlineCard(editorView.view.card, editorFoundation.inlineState, { deselect: typedSelector.deselect, setSaveError: busyState.setSaveError });
+  const card = useInlineCard(editorView.view.card, editorFoundation.inlineState, {
+    deselect: typedSelector.deselect,
+    setSaveError: busyState.setSaveError,
+    showBase: contextChange.showBaseForAttribute,
+  });
   return { editorView: { view: { ...editorView.view, card } } };
 }
 
@@ -479,7 +492,7 @@ function useEditorView(
 ) {
   const { rootRef } = editorRefs;
   const { busy, saveError } = busyState;
-  const { nativeFallback, phase, scan, scanningMore, setNativeFallback } = scanState;
+  const { nativeFallback, phase, scan, scanningMore } = scanState;
   const { pendingKeys } = nativeState;
   const { model } = elementTokens;
   const { embedNav, nativeHasAny } = embedNavHook;
@@ -495,7 +508,6 @@ function useEditorView(
     saveError,
     pendingCount: pendingKeys.size,
     nativeFallback,
-    dismissFallback: () => setNativeFallback(undefined),
     phase,
     card,
     scanningMore,
@@ -514,7 +526,6 @@ interface EditorView {
   saveError: string | undefined;
   pendingCount: number;
   nativeFallback: string | undefined;
-  dismissFallback: () => void;
   phase: Phase;
   card: StyleCardProps;
   scanningMore: boolean;
@@ -536,8 +547,8 @@ function EditorRoot({ view }: { view: EditorView }) {
           error={view.saveError}
           pending={pendingCount ? translate('style.embedEditor.pendingTooltip', { count: pendingCount }) : undefined}
         />
-        <PendingNote count={pendingCount} />
-        {view.nativeFallback ? <FallbackNote note={view.nativeFallback} onDismiss={view.dismissFallback} /> : undefined}
+        {/* Why a native write fell back to an embed is a toast, not a row: the panel does not shift when it happens. */}
+        <ErrorToast message={view.nativeFallback} />
 
         {/* The panel is always usable once Webflow responds, including when no canvas
           element is selected. Embeds and native class values fill in as they load. */}
@@ -554,28 +565,6 @@ function EditorRoot({ view }: { view: EditorView }) {
         ) : undefined}
       </div>
     </ProvenanceEmbedNav.Provider>
-  );
-}
-
-// Edits to the page's own <style> blocks held while a component is open.
-function PendingNote({ count }: { count: number }) {
-  const translate = useTranslate();
-  if (!count) {
-    return undefined;
-  }
-  return <p className="embed-editor_pending-note">{translate('style.embedEditor.pendingNote', { count, tag: STYLE_TAG })}</p>;
-}
-
-// Why a native write fell back to an embed, until dismissed.
-function FallbackNote({ note, onDismiss }: { note: string; onDismiss: () => void }) {
-  const translate = useTranslate();
-  return (
-    <p className="embed-editor_fallback-note" role="status">
-      {note}
-      <button type="button" className="embed-editor_fallback-dismiss" aria-label={translate('style.embedEditor.dismiss')} onClick={onDismiss}>
-        ✕
-      </button>
-    </p>
   );
 }
 

@@ -3,7 +3,7 @@
 // selector chips and changing context (EmbedEditor.tsx).
 
 import { useTranslate } from '../../../lib/i18n/useTranslate';
-import { chipStyleOf, inlineResolveInput, inlineTargetOf, type InlineState } from './useInlineTarget';
+import { chipStyleOf, inlineActiveOf, inlineResolveInput, inlineTargetOf, type InlineState } from './useInlineTarget';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   contextKeyOf,
@@ -34,8 +34,11 @@ import { reachOfWrapper, wrapperOnLayer, type WrapperReach } from '../model/quer
 import { canvasWidthForQuery } from '../model/queryWidth';
 import { baseCanvasTarget } from '../model/baseWidth';
 import { followedContextKey } from '../model/followWidth';
+import { resolveActiveQuery } from '../model/activeQuery';
 import { followBreakpoint } from './followBreakpoint';
 import { useProjectBreakpoints } from '../../../ipc/useProjectBreakpoints';
+import { usePinnedSource } from './usePinnedSource';
+import { pinnedWriteSource } from '../model/pinnedLocation';
 import { followRetargetKey, useCanvasWidthPx, useFollowMode, useFollowToggleHandler, type FollowMode } from './contextFollow';
 import { followTransition, rowPlacement, type RowPlacement } from './followTransition';
 import { assert } from '../../../../shared/core/assert';
@@ -125,9 +128,11 @@ export function useStyleContexts(
   contextKeys: ReturnType<typeof useContextKeys>,
   embedContexts: ReturnType<typeof useEmbedContexts>,
   wrapperReachHook: ReturnType<typeof useWrapperReach>,
+  inlineState: InlineState,
+  elementTokens: ReturnType<typeof useElementTokens>,
 ) {
   const translate = useTranslate();
-  const { context, setContext, stickyContextRef } = selectionState;
+  const { context, setContext } = selectionState;
   const { nativeModel } = nativeState;
   const { allContextKeys } = contextKeys;
   const { sourceContexts, styledEmbedContexts } = embedContexts;
@@ -142,36 +147,38 @@ export function useStyleContexts(
     const list = buildStyleContexts(allContextKeys, nativeModel, styledEmbedContexts, sourceContexts, translate).filter(
       (entry) => reachOf(entry.key).kind !== 'misses',
     );
-    // Keep the manually-selected query available on any element — even one with no
-    // styles there yet — so switching elements stays on it and you can add a style.
-    // Only needed for custom @media/@container (breakpoints are always built). A
-    // nested query that cannot reach this element is not kept: the effect below
-    // returns the panel to Base instead.
-    const sticky = stickyContextRef.current;
-    if (context && sticky && sticky.key === context && !list.some((entry) => entry.key === context) && reachOf(context).kind !== 'misses') {
-      list.push(sticky);
-    }
+    // The list is the element's own: a query the previous element was in is NOT re-listed here
+    // (an earlier version did, which kept the panel on a component's `>= 64rem` after the selection
+    // left that component). The query is checked against this list once the element settles
+    // (useContextChange, model/activeQuery.ts).
     return list;
-  }, [allContextKeys, nativeModel, styledEmbedContexts, sourceContexts, context, stickyContextRef, reachOf, translate]);
+  }, [allContextKeys, nativeModel, styledEmbedContexts, sourceContexts, reachOf, translate]);
+  // The "Inline styles" target and a query never go together: a style attribute applies at every width, so a
+  // value set there while a query showed would look like that query's and apply everywhere. Whatever put a query
+  // here (following the canvas, a new selection's own query, the attribute becoming the target again on
+  // reselection or by default in Design mode), the target is Base. Corrected while rendering, so React renders
+  // again before an effect or a frame sees both. A person asking for a query leaves the attribute first
+  // (useContextChange onContextChange, useInlineCard onAddQuery), so their pick is not undone here.
+  const inlineActive = inlineActiveOf(inlineState, elementTokens.snapshot);
+  const targetKey = inlineActive ? '' : context;
+  if (targetKey !== context) {
+    setContext(targetKey);
+  }
   const currentContext = useMemo<StyleContext>(
     () =>
-      styleContexts.find((entry) => entry.key === context) ??
+      styleContexts.find((entry) => entry.key === targetKey) ??
       // A typed query, once written, is listed under its stylesheet: the typed key
       // names no stylesheet, so it is the written row's place that matches.
-      styleContexts.find((entry) => splitSourcedKey(context).source === undefined && entry.key !== '' && splitSourcedKey(entry.key).placed === context) ??
+      styleContexts.find((entry) => splitSourcedKey(targetKey).source === undefined && entry.key !== '' && splitSourcedKey(entry.key).placed === targetKey) ??
       styleContexts[0] ?? { key: '', label: translate('styleModel.breakpoint.main'), breakpoint: 'main', embedAtContext: '' },
-    [styleContexts, context, translate],
+    [styleContexts, targetKey, translate],
   );
-  // Remember the selected context object so it survives an element switch (the list
-  // rebuilds per element; a custom query the new element lacks gets re-injected above).
   useEffect(() => {
-    if (currentContext.key === context) {
-      stickyContextRef.current = currentContext;
-    } else if (currentContext.key !== '' && splitSourcedKey(currentContext.key).placed === context) {
+    if (currentContext.key !== context && currentContext.key !== '' && splitSourcedKey(currentContext.key).placed === context) {
       // The typed query was written: follow it to its row, which names the stylesheet.
       setContext(currentContext.key);
     }
-  }, [currentContext, context, stickyContextRef, setContext]);
+  }, [currentContext, context, setContext]);
   // Where a canvas width is known the panel owns its target: following moves it with the width, and
   // holding leaves it exactly where the person put it, through every width and device change (a held
   // breakpoint must not fall back to Base on Desktop). The Desktop-returns-to-Base rule is only for a
@@ -187,7 +194,7 @@ export function useStyleContexts(
       setContext('');
     }
   }, [contextReach, setContext]);
-  return { currentContext, styleContexts, reachPending };
+  return { currentContext, inlineActive, styleContexts, reachPending };
 }
 
 /**
@@ -308,8 +315,10 @@ export function useNativeTarget(
   selectionState: ReturnType<typeof useSelectionState>,
   nativeState: ReturnType<typeof useNativeState>,
   pendingWrites: ReturnType<typeof usePendingWrites>,
+  styleContextsHook: ReturnType<typeof useStyleContexts>,
 ) {
   const { selectedTokens } = selectionState;
+  const { currentContext } = styleContextsHook;
   const { nativeModel, sourceSelection } = nativeState;
   const { documentByKey } = pendingWrites;
 
@@ -381,9 +390,24 @@ export function useNativeTarget(
   // the first embed in page order.
   // The virtual entry is a choice only while the file has no tag; the fallback is the first real source.
   const picked = sourceSelection === CREATE_STYLE_TAG_KEY ? (createOffered ? sourceSelection : undefined) : sourceSelection;
-  const effectiveSourceSelection =
+  const automaticSourceSelection =
     picked && (picked === CREATE_STYLE_TAG_KEY || sourceKeys.includes(picked)) ? picked : (sourceKeys[0] ?? (createOffered ? CREATE_STYLE_TAG_KEY : ''));
-  return { canNative, chosenFileKey, creatableClass, createOffered, defaultKey, effectiveSourceSelection, embedList, nativeIndex };
+  // A pinned location takes the automatic choice's place while it can hold this selection's styles;
+  // where it cannot, the automatic choice stands and the location button says why (usePinnedSource.ts).
+  const pinnedSource = usePinnedSource(embedList, currentContext.source);
+  const effectiveSourceSelection = pinnedWriteSource(pinnedSource.resolution, automaticSourceSelection);
+  return {
+    canNative,
+    chosenFileKey,
+    creatableClass,
+    createOffered,
+    defaultKey,
+    automaticSourceSelection,
+    effectiveSourceSelection,
+    embedList,
+    nativeIndex,
+    pinnedSource,
+  };
 }
 
 // Point the style source at an open component's own embed.
@@ -650,7 +674,7 @@ export function useSelectorChips(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the tick stands for the cache's contents
     [elementTokens.componentMarkup, snapshot, documentByKey, componentSourceTick],
   );
-  // While the instance's component file is still being read, its chips keep the colour
+  // While the instance's component file is still being read, its chips keep the color
   // they last settled in (chipProvenanceMemory.ts); the read only refines it.
   const provenancePending = useMemo(
     () =>
@@ -815,13 +839,15 @@ export function useContextChange(
   activeSelectorHook: ReturnType<typeof useActiveSelector>,
   selectorPick: ReturnType<typeof useSelectorPick>,
   styleContextsHook: ReturnType<typeof useStyleContexts>,
+  inlineState: InlineState,
 ) {
-  const { context, pendingDefaultRef, setContext } = selectionState;
+  const { context, contextStale, pendingDefaultRef, setContext, setContextStale } = selectionState;
   const { nativeModel } = nativeState;
   const { model, scan } = elementTokens;
   const { activeSelector } = activeSelectorHook;
   const { selectActiveSelector, setTypedContexts } = selectorPick;
-  const { styleContexts, reachPending } = styleContextsHook;
+  const { inlineActive, styleContexts, reachPending } = styleContextsHook;
+  const { nodeId: inlineNodeId, setPick } = inlineState;
   const [followMode, setFollowMode] = useFollowMode(getHost().projectPath);
   const canvasWidthPx = useCanvasWidthPx();
   // In a desktop-first component the breakpoint that holds at the canvas width is the target even before
@@ -909,10 +935,12 @@ export function useContextChange(
   // The dropdown's pick and the follow toggle (the link on the trigger and the "0" key) are one
   // table, embed/followTransition.ts; this applies its answer. Where no canvas width is known there
   // is nothing to follow, and a pick is the style target alone, moving the canvas as it always did.
-  const onContextChange = useCallback(
-    (next: ContextKey) => {
+  const pickContext = useCallback(
+    // `target` is what the pick is for: a rule, or the style attribute, which has Base only and picks no selector.
+    (next: ContextKey, target: 'rule' | 'attribute') => {
+      assert(target === 'rule' || next === '', 'pickContext: the style attribute has Base only');
       if (canvasWidthPx === undefined) {
-        changeContext(next, { canvas: 'move', selector: 'repick' });
+        changeContext(next, { canvas: 'move', selector: target === 'rule' ? 'repick' : 'keep' });
         return;
       }
       const row = styleContexts.find((entry) => entry.key === next) ?? { key: next, embedAtContext: next };
@@ -925,7 +953,7 @@ export function useContextChange(
       assert(outcome.canvas === 'keep' || placement.kind !== 'none', 'onContextChange: the canvas moves only to a placement');
       pickPendingRef.current = outcome.canvas === 'move' ? { fromWidthPx: canvasWidthPx } : undefined;
       setFollowMode(outcome.following ? 'follow' : 'pinned');
-      changeContext(next, { canvas: 'keep', selector: next === context ? 'keep' : 'repick' });
+      changeContext(next, { canvas: 'keep', selector: next === context || target === 'attribute' ? 'keep' : 'repick' });
       if (outcome.canvas === 'move') {
         showRowOnCanvas(placement);
       }
@@ -933,8 +961,53 @@ export function useContextChange(
     [followMode, context, matchedKey, canvasWidthPx, styleContexts, projectBreakpoints, followKeyAt, changeContext, setFollowMode],
   );
 
+  // The dropdown's pick. A query picked while the style attribute is the target leaves the attribute, in the
+  // same update, so what is typed next goes into a rule in that query and never into the attribute. Base keeps it.
+  const onContextChange = useCallback(
+    (next: ContextKey) => {
+      if (inlineActive && next !== '') {
+        assert(inlineNodeId !== undefined, 'onContextChange: the attribute is the target only of a selected node');
+        setPick({ nodeId: inlineNodeId, target: 'rule' });
+        pickContext(next, 'rule');
+        return;
+      }
+      pickContext(next, inlineActive ? 'attribute' : 'rule');
+    },
+    [inlineActive, inlineNodeId, setPick, pickContext],
+  );
+
+  // The person picking the "Inline styles" chip: the dropdown goes to Base exactly as if Base were picked in it,
+  // following and canvas width included. With the target and the canvas already on Base there is nothing to pick.
+  const showBaseForAttribute = useCallback(() => {
+    const canvasOnBase = matchedKey === undefined || matchedKey === '';
+    if (context === '' && canvasOnBase) {
+      return;
+    }
+    pickContext('', 'attribute');
+  }, [context, matchedKey, pickContext]);
+
   // The element's rules and the reach of its nested queries have both been answered.
   const settled = (scan === undefined || scan.settled) && !reachPending;
+
+  // The selection moved: once the new element's queries are known, the query the panel was in stays only
+  // where this element offers it, else it is the row that holds at the canvas while following, else Base
+  // (model/activeQuery.ts). Done while rendering, from state, so the first frame that draws the settled
+  // element already has its target; an effect would paint the old query for a frame first. Until the
+  // element settles the list is partial and nothing is judged. A rename or a typed query is no selection
+  // change, so it never passes through here.
+  if (contextStale && settled) {
+    const available = styleContexts.flatMap((entry) => (entry.key === '' ? [] : [entry.key, splitSourcedKey(entry.key).placed]));
+    const resolved = resolveActiveQuery({
+      previous: context,
+      available,
+      followedKey: followMode === 'follow' ? matchedKey : undefined,
+    });
+    setContextStale(false);
+    // The style attribute holds the target on Base (useStyleContexts).
+    if (!inlineActive && resolved !== context) {
+      setContext(resolved);
+    }
+  }
 
   // Moves the target to the row following picks, in the same update as whatever else the caller changes. A
   // breakpoint nobody has written yet is registered like a typed query: it is listed and checked, and the first
@@ -965,7 +1038,8 @@ export function useContextChange(
           return;
         case 'matched':
           // Until the element's rules are read the follow effect below retargets once they are (followRetargetKey).
-          if (settled && matchedKey !== undefined && matchedKey !== context) {
+          // The style attribute stays on Base; following takes the canvas's row once a rule is picked.
+          if (!inlineActive && settled && matchedKey !== undefined && matchedKey !== context) {
             retargetTo(matchedKey);
           }
           return;
@@ -977,13 +1051,14 @@ export function useContextChange(
         }
       }
     },
-    [context, settled, matchedKey, changeContext, retargetTo, setFollowMode],
+    [context, settled, inlineActive, matchedKey, changeContext, retargetTo, setFollowMode],
   );
   useFollowToggleHandler(toggleFollow);
 
   // While following, the target is the row that holds at the canvas's width. It moves the
   // target only: no write, no canvas move, and the active selector stays where it is. The
-  // dropdown, if open, just checks the new row in place.
+  // dropdown, if open, just checks the new row in place. It waits while the style attribute
+  // is the target, which has Base only; the mode itself is left as the person set it.
   const following = followMode === 'follow' && matchedKey !== undefined;
   useEffect(() => {
     const pending = pickPendingRef.current;
@@ -992,11 +1067,11 @@ export function useContextChange(
       pickPendingRef.current = undefined;
     }
     const pickPending = pickPendingRef.current !== undefined;
-    const target = followRetargetKey({ following, settled, matchedKey, context, pickPending });
+    const target = followRetargetKey({ following: following && !inlineActive, settled, matchedKey, context, pickPending });
     if (target !== undefined) {
       retargetTo(target);
     }
-  }, [following, settled, matchedKey, context, canvasWidthPx, retargetTo]);
+  }, [following, inlineActive, settled, matchedKey, context, canvasWidthPx, retargetTo]);
 
   // The follow control exists only where there is a canvas width to follow. Checking the
   // matching row or the link on the trigger lets go of a hold; resizing the canvas never does.
@@ -1015,5 +1090,5 @@ export function useContextChange(
           onFollow: () => toggleFollow('pinned'),
           onHold: () => toggleFollow('follow'),
         };
-  return { onContextChange, contextFollow, contextsSettled: settled };
+  return { onContextChange, showBaseForAttribute, contextFollow, contextsSettled: settled };
 }

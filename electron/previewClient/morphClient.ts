@@ -24,9 +24,9 @@
 
 import { stripTemplateMarkers, asDocument, inertNoscripts } from './morphNodes';
 import { parsePreviewRoute } from '../../shared/properties/previewRoute';
-import { previewHost, stripAnchors, stripPreviewInstrumentation, syncAnchors, syncStamps } from './morphAnchors';
+import { dismissErrorOverlay, previewHost, stripAnchors, stripPreviewInstrumentation, syncAnchors, syncStamps } from './morphAnchors';
 import { patchAttrs, patchChildren } from './morphPatch';
-import { addedScripts, noteScripts, runScripts, noteStyles, loadStyles, refreshDevStyles } from './morphAssets';
+import { addedScripts, describeScriptChange, noteScripts, runScripts, noteStyles, loadStyles, refreshDevStyles } from './morphAssets';
 import { createVariantPreview } from './morphVariant';
 
 declare global {
@@ -54,6 +54,15 @@ if (host === 'browser') {
 // headers, and a const declared below that pull would not exist yet.
 const variantPreview = createVariantPreview({ paint: paintRendering, restore: () => void update(), supersede: () => activePull?.abort() });
 
+// The dev server answered with an error (a file mid-edit does not compile): not a rendering to patch in, and not a
+// reason to reload. The page on show stays as it is, with its intro played and its scroll kept; the app's own
+// check names the error, and the next good rendering patches as always.
+class HeldRendering extends Error {
+  constructor(readonly status: number) {
+    super('dev server answered ' + status);
+  }
+}
+
 function fetchDocument(initialHTML?: string, signal?: AbortSignal): Promise<FetchedDocument> {
   const rendering =
     initialHTML === undefined
@@ -63,7 +72,7 @@ function fetchDocument(initialHTML?: string, signal?: AbortSignal): Promise<Fetc
           // but retain Astro's intentional 404 status for an HTML page rendering.
           const html404 = response.status === 404 && response.headers.get('content-type')?.includes('text/html');
           if (!response.ok && !html404) {
-            throw new Error('dev server answered ' + response.status);
+            throw new HeldRendering(response.status);
           }
           return response.text();
         })
@@ -123,12 +132,26 @@ type ReloadReason = 'scripts-changed' | 'patch-failed';
 
 // A reload is honest: the app hears why before the page goes, so the canvas
 // shows that it lost its running state on purpose, not by accident.
-function reloadFor(reason: ReloadReason): void {
+//
+// A reload also leaves one line in the dev server's log (stdout, so the preview's own log shows it):
+// every reload replays the page's intro and drops its state, and a report of "it reloads" needs the
+// reason to be diagnosed. A keepalive fetch to the page's own dev server, because it must outlive the page that sends it
+// (Studio ships this file and its no-tracking scan forbids the beacon API; the request never leaves the dev server).
+const RELOAD_DETAIL_CHARS_MAX = 240;
+function logToDevServer(line: string): void {
+  try {
+    fetch('/__avb/reload?r=' + encodeURIComponent(line.slice(0, RELOAD_DETAIL_CHARS_MAX)), { cache: 'no-store', keepalive: true }).catch(() => undefined);
+  } catch {
+    /* the log line is a courtesy */
+  }
+}
+function reloadFor(reason: ReloadReason, detail: string): void {
   try {
     window.parent.postMessage({ type: 'avb:preview-reload', reason }, '*');
   } catch {
     /* no parent to tell */
   }
+  logToDevServer('reloaded instead of patching (' + reason + ': ' + detail + ')');
   location.reload();
 }
 
@@ -190,7 +213,7 @@ function paintRendering(html: string): void {
   void update();
 }
 document.addEventListener('studio:render-html', (event) => {
-  if (!(event instanceof CustomEvent) || typeof event.detail !== 'string' || event.detail.length > 4_000_000) {
+  if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') {
     return;
   }
   paintRendering(event.detail);
@@ -232,7 +255,9 @@ async function update(): Promise<void> {
       again = true;
     }
   } catch (error: unknown) {
-    if (pull?.signal.aborted) {
+    if (error instanceof HeldRendering && error.status >= 500 && previousDocument !== undefined) {
+      logToDevServer('kept the page (the rendering failed: ' + error.message + ')');
+    } else if (pull?.signal.aborted) {
       // Our own cancellation is supersession, not a failed preview. The next
       // pass consumes the newest push or fetches the newly selected route.
       again = true;
@@ -243,7 +268,7 @@ async function update(): Promise<void> {
       // throw it caused skipped the reload line below, which is the whole point
       // of the catch. Log and reload.
       console.error('[stacki] could not patch the page, reloading:', error);
-      reloadFor('patch-failed');
+      reloadFor('patch-failed', error instanceof Error ? error.message : String(error));
       return;
     }
   } finally {
@@ -264,7 +289,7 @@ function applyRendering(next: FetchedDocument): void {
   }
   const added = addedScripts(previousDocument, next.clean);
   if (added === undefined) {
-    reloadFor('scripts-changed');
+    reloadFor('scripts-changed', describeScriptChange(previousDocument, next.clean));
     return;
   }
   const liveRoot = document.documentElement;
@@ -279,6 +304,10 @@ function applyRendering(next: FetchedDocument): void {
   // after it when this is still a rendering of the old file: nothing paints between.
   document.dispatchEvent(new CustomEvent('avb:before-morph', { detail: next.withAnchors }));
   patchAttrs(liveRoot, previousRoot, nextRoot);
+  // The <body>'s own attributes too, not only its children: a class a re-render moves onto it (a layout's theme, the
+  // component canvas's chosen theme, canvasRootTheme.ts) otherwise stayed as the first load drew it until a reload.
+  // Diffed against the previous rendering, so what the page's own scripts set on it stays.
+  patchAttrs(document.body, previousDocument.body, next.clean.body);
   patchChildren(document.head, previousDocument.head, next.clean.head);
   patchChildren(document.body, previousDocument.body, next.clean.body);
   const renderedBefore = previousDocument;
@@ -295,6 +324,7 @@ function applyRendering(next: FetchedDocument): void {
   }
   syncAnchors(liveBody, serverBody);
   syncStamps(document, next.withAnchors);
+  dismissErrorOverlay(liveBody);
   document.dispatchEvent(new CustomEvent('avb:after-patch', { detail: next.withAnchors }));
   document.dispatchEvent(new CustomEvent('avb:morphed', { detail: next.withAnchors }));
 }

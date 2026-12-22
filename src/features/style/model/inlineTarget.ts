@@ -13,6 +13,7 @@ import { LIMITS } from '../../../../shared/core/limits';
 import { editInlineStyle, readInlineStyle, type InlineDeclaration } from '../../../../shared/engine/inlineStyle';
 import type { StyleDeclaration } from '../../../../shared/engine/intent';
 import type { HostNode } from './host';
+import { styleForwardingOf } from './componentStyleForwarding';
 import { readableStyleCode, readableStyleText, styleExpressionSpanInSource } from './inlineCode';
 import { alwaysBranchLabel, readStyleBranches, type StyleBranch } from './inlineBranches';
 
@@ -54,9 +55,24 @@ export const INLINE_STYLE_LABEL_KEY: MessageKey = 'styleModel.inline.label';
 
 export const INLINE_NONE: InlineStyle = { kind: 'none' };
 
-// The most properties one panel gesture writes at once: a shorthand's sides,
-// the spacing box's centre, a section's clear. Far above any real gesture.
-const INLINE_WRITE_PROPERTIES_MAX = 64;
+/**
+ * Where the panel's edits go: the style attribute, or a rule. One value, so the attribute's chip and a rule's
+ * can never both be selected. `selector` is empty while no rule is picked; `picked` says a selector was chosen
+ * by name rather than composed from the element's tokens.
+ */
+export type EditTarget = { readonly kind: 'attribute' } | { readonly kind: 'rule'; readonly selector: string; readonly picked: boolean };
+
+/** The target now. The attribute, while it is the target, outranks whatever the rule picks still say. */
+export function editTargetOf(input: {
+  readonly attributeActive: boolean;
+  readonly pickedSelector: string | undefined;
+  readonly composedSelector: string;
+}): EditTarget {
+  if (input.attributeActive) {
+    return { kind: 'attribute' };
+  }
+  return { kind: 'rule', selector: input.pickedSelector ?? input.composedSelector, picked: input.pickedSelector !== undefined };
+}
 
 /** The selected node's `style` attribute, read. */
 export function inlineStyleOf(node: Pick<HostNode, 'props'> | undefined): InlineStyle {
@@ -142,6 +158,11 @@ export function chipInlineStyle(
     return own;
   }
   const component = rendered.component;
+  // A component that writes the instance's style after its own: the instance has a style of its own to write,
+  // empty so far. What renders is the component's, which is not the instance's to edit.
+  if (component !== undefined && styleForwardingOf(component.text) === 'combines') {
+    return { kind: 'declarations', text: '', declarations: [] };
+  }
   const span = component === undefined ? undefined : styleExpressionSpanInSource(component.text);
   if (component === undefined || span === undefined) {
     // Without the component's file, what the canvas rendered, read-only.
@@ -192,7 +213,6 @@ export function inlineDeclaration(value: string, flags: { readonly important: bo
  */
 export function inlineStyleWrite(text: string, properties: readonly string[], declaration: StyleDeclaration): InlineWrite {
   assert(properties.length > 0, 'inlineStyleWrite: a write names a property');
-  assert(properties.length <= INLINE_WRITE_PROPERTIES_MAX, 'inlineStyleWrite: a write names a handful of properties');
   if (text.length > LIMITS.attrCharsMax) {
     return { tag: 'refused', ...described('styleModel.inline.refusal.tooLongToEdit') };
   }

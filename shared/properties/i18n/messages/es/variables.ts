@@ -15,6 +15,7 @@ export const messages = {
   'variables.error.collaboratorChanged': 'Un colaborador cambió este código fuente. Actualiza e inténtalo de nuevo.',
   'variables.error.delete': 'No se pudo eliminar.',
   'variables.error.duplicate': 'No se pudo duplicar.',
+  'variables.error.fileNotEditable': '{file} no se puede editar en Studio (por su nombre o tamaño), así que no se cambió nada.',
   'variables.error.headingCannotContainCommentEnd': 'Un encabezado no puede contener "*/".',
   'variables.error.headingNeedsName': 'Un encabezado necesita un nombre.',
   'variables.error.headingNotComment': 'Ese encabezado ya no es un comentario.',
@@ -58,6 +59,9 @@ export const messages = {
   'variables.panel.allFiles': 'Todos los archivos',
   'variables.panel.cssVariables': 'variables CSS',
   'variables.panel.empty': 'No se encontraron propiedades personalizadas de CSS en las hojas de estilo ni en las etiquetas {tag} de este proyecto.',
+  'variables.panel.view': 'Vista de archivos',
+  'variables.panel.viewList': 'Lista',
+  'variables.panel.viewTree': 'Árbol',
   'variables.saved': 'Guardado',
   'variables.scope.page': 'Esta página',
   'variables.scope.pageDetail': 'Declarada en un {tag} de esta página, así que solo se aplica en esta página.',
@@ -73,7 +77,7 @@ export const messages = {
   'variables.settings.hideFromSuggestions': 'Ocultar de las sugerencias de variables',
   'variables.settings.showInSuggestions': 'Mostrar en las sugerencias de variables',
   'variables.title': 'Variables', // same
-  'variables.type.color': 'Color',
+  'variables.type.color': 'Color', // same
   'variables.type.number': 'Número',
   'variables.type.size': 'Tamaño',
   'variables.type.text': 'Texto',

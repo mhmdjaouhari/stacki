@@ -5,6 +5,12 @@
 // Save collection (settingsDraft.ts), which takes any field form still open and
 // writes them to the content config, with the entries and code that depend on
 // them (astroCollectionSettings.ts).
+import type { CmsSourceKind } from '../../../shared/properties/cmsSources/sourceKinds';
+import { RemoveSourceDialog } from './sources/RemoveSourceDialog';
+import { webSourceActionsOf } from './sources/web/registerWebSource';
+import { webSourceUnavailable } from './sources/web/WebSourceMenu';
+import TipAnchor from '../../ui/TipAnchor';
+import InfoHint from '../../ui/InfoHint';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CollectionSettings, NewFieldKind, SettingsChange, SettingsField, SettingsFieldKind } from '../../../shared/properties/collectionSettings';
@@ -14,7 +20,8 @@ import type { DescribedTranslator, MessageKey, Translator } from '../../lib/i18n
 import { confirmDialog } from '../../ui/ConfirmDialog';
 import { SkeletonRows } from '../../ui/Skeleton';
 import Dropdown from '../../ui/Dropdown';
-import { tooltipHost, tooltipPointBelow, useDelayedPlacement, type TooltipPoint } from '../../ui/delayedTooltip';
+import { tooltipAnchor, tooltipHost, useDelayedPlacement, type TooltipAnchor } from '../../ui/delayedTooltip';
+import FittedTooltip from '../../ui/FittedTooltip';
 import { ErrorToast } from '../../ui/ErrorToast';
 import { ChevronLeftIcon, CopyIcon, DragIcon, PlusIcon, TrashIcon } from '../../ui/Icons';
 import useListReorder from '../../ui/useListReorder';
@@ -43,17 +50,25 @@ export function RemoteCollectionSettings(props: {
   readonly onSelect: (selection: RemoteCmsSelection | undefined) => void;
   /** After a save that went through whole, before the items show again. */
   readonly onSaved: () => void;
+  /** Where the collection's rows come from; a CSV source's columns change in its table, and it is removed, not deleted. */
+  readonly sourceKind?: CmsSourceKind | undefined;
 }) {
   const { selection } = props;
   const translate = useTranslate();
   const editing = useSettingsDraft(props);
+  const csv = props.sourceKind === 'csv-file';
+  // A web source's columns are its source's (a sheet, an API, a feed): they change there, and it is removed, not deleted.
+  const web = webSourceActionsOf(props.sourceKind);
+  const columnsHint = columnsHintOf(props.sourceKind);
+  const [removing, setRemoving] = useState(false);
   const { draft, error } = editing;
   return (
     <div className="cms-detail remote-cms-settings">
       <div className="cms-detail-head remote-cms-toolbar">
         <button
           className="ghost cms-back"
-          title={translate('cmsRemote.settings.backToItems')}
+          data-tooltip={translate('cmsRemote.settings.backToItems')}
+          aria-label={translate('cmsRemote.settings.backToItems')}
           onClick={() => props.onSelect({ ...selection, mode: undefined })}
         >
           <ChevronLeftIcon size={13} />
@@ -78,24 +93,98 @@ export function RemoteCollectionSettings(props: {
           {error && <ErrorToast message={error} />}
           {draft === undefined ? (
             !error && (
-              <div className="remote-cms-note">
+              <div className="remote-cms-loading">
                 <SkeletonRows count={4} />
               </div>
             )
           ) : (
             <>
               <CollectionName settings={draft} name={editing.name} onName={editing.setName} />
-              <FieldList key={editing.formRound} settings={draft} collections={editing.collections} onChange={editing.stage} onForm={editing.reportForm} />
+              {columnsHint === undefined ? (
+                <FieldList key={editing.formRound} settings={draft} collections={editing.collections} onChange={editing.stage} onForm={editing.reportForm} />
+              ) : (
+                // A source's columns are not edited here; the heading's tooltip says where they change (never a paragraph).
+                <section className="remote-cms-settings-section">
+                  <h3 className="remote-cms-settings-label">
+                    <span>
+                      {translate('cmsRemote.settings.fields')}
+                      <InfoHint text={translate(columnsHint)} />
+                    </span>
+                  </h3>
+                </section>
+              )}
               <div className="remote-cms-settings-danger">
-                <button className="danger" disabled={editing.saving} onClick={() => void editing.remove()}>
-                  <TrashIcon size={12} /> {translate('cmsRemote.settings.deleteCollection')}
-                </button>
+                {csv || web !== undefined ? (
+                  <RemoveSourceButton
+                    saving={editing.saving}
+                    unavailable={web === undefined ? undefined : webSourceUnavailable(web)}
+                    onRemove={() => setRemoving(true)}
+                  />
+                ) : (
+                  <button className="danger" disabled={editing.saving} onClick={() => void editing.remove()}>
+                    <TrashIcon size={12} /> {translate('cmsRemote.settings.deleteCollection')}
+                  </button>
+                )}
               </div>
             </>
           )}
         </div>
       </div>
+      {removing && web !== undefined && (
+        <web.Remove
+          projectPath={props.projectPath}
+          collection={selection.collection}
+          onClose={() => {
+            setRemoving(false);
+            props.onSelect(undefined);
+          }}
+        />
+      )}
+      {removing && web === undefined && (
+        <RemoveSourceDialog
+          projectPath={props.projectPath}
+          collection={selection.collection}
+          label={labelize(selection.collection)}
+          onRemoved={() => props.onSelect(undefined)}
+          onClose={() => setRemoving(false)}
+        />
+      )}
     </div>
+  );
+}
+
+// Where a source's columns change, said in the Fields heading's tooltip; undefined where they change here.
+function columnsHintOf(kind: CmsSourceKind | undefined): MessageKey | undefined {
+  switch (kind) {
+    case 'csv-file':
+      return 'cmsSources.settings.columnsInTable';
+    case 'sheet-link':
+      return 'cmsSheet.settings.columnsInSheet';
+    case 'rest-api':
+    case 'rss-feed':
+      return 'cmsSources.readOnly.webSource';
+    case 'content-collection':
+    case 'data-file':
+    case 'connected-cms':
+    case 'code-loader':
+    case undefined:
+      return undefined;
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
+// Remove source, off with its reason as a tooltip where this window cannot change the source (Studio, for a web kind).
+function RemoveSourceButton(props: { readonly saving: boolean; readonly unavailable: MessageKey | undefined; readonly onRemove: () => void }) {
+  const translate = useTranslate();
+  return (
+    <TipAnchor text={props.unavailable === undefined ? undefined : translate(props.unavailable)}>
+      <button className="danger" disabled={props.saving || props.unavailable !== undefined} onClick={props.onRemove}>
+        <TrashIcon size={12} /> {translate('cmsSources.remove.action')}
+      </button>
+    </TipAnchor>
   );
 }
 
@@ -255,18 +344,24 @@ async function deleteWholeCollection(context: {
 }
 
 function CollectionName(props: { readonly settings: CollectionSettings; readonly name: string; readonly onName: (name: string) => void }) {
+  // The caption names the input, never the (i) before it (src/ui/captionLabel.ts).
+  const inputId = useId();
   const translate = useTranslate();
   return (
     <section className="remote-cms-settings-section">
-      <label className="remote-cms-settings-label">
-        {translate('cmsRemote.collection.name')}
-        <input value={props.name} onChange={(event) => props.onName(event.target.value)} />
+      <label className="remote-cms-settings-label" htmlFor={inputId}>
+        <span>
+          {translate('cmsRemote.collection.name')}
+          <InfoHint
+            text={
+              props.settings.source
+                ? translate('cmsRemote.settings.renameHintSource', { source: props.settings.source })
+                : translate('cmsRemote.settings.renameHint')
+            }
+          />
+        </span>
+        <input id={inputId} value={props.name} onChange={(event) => props.onName(event.target.value)} />
       </label>
-      <p className="remote-cms-settings-hint">
-        {props.settings.source
-          ? translate('cmsRemote.settings.renameHintSource', { source: props.settings.source })
-          : translate('cmsRemote.settings.renameHint')}
-      </p>
     </section>
   );
 }
@@ -366,14 +461,16 @@ function FieldEditor(props: {
         <span className="remote-cms-settings-spacer" />
         <button
           className="ghost remote-cms-settings-tool"
-          title={translate('cmsRemote.settings.deleteField')}
+          data-tooltip={translate('cmsRemote.settings.deleteField')}
+          aria-label={translate('cmsRemote.settings.deleteField')}
           onClick={() => void removeField(props, translate)}
         >
           <TrashIcon size={13} />
         </button>
         <button
           className="ghost remote-cms-settings-tool"
-          title={translate('cmsRemote.settings.duplicateField')}
+          data-tooltip={translate('cmsRemote.settings.duplicateField')}
+          aria-label={translate('cmsRemote.settings.duplicateField')}
           disabled={!duplicable(field.kind)}
           onClick={() => duplicateField(props)}
         >
@@ -423,8 +520,8 @@ function AddField(props: {
 }
 
 /** The tooltip's anchor: centred under the tile, as every delayed tooltip in the app is. */
-function placeUnder(element: HTMLElement): TooltipPoint {
-  return tooltipPointBelow(element.getBoundingClientRect());
+function placeUnder(element: HTMLElement): TooltipAnchor {
+  return tooltipAnchor(element.getBoundingClientRect());
 }
 
 /**
@@ -472,9 +569,9 @@ function KindTile({ kind, onPick }: { readonly kind: NewFieldKind; readonly onPi
       {withHint !== undefined &&
         tip.value !== undefined &&
         createPortal(
-          <div className="rail-tooltip below" role="tooltip" id={tooltipId} style={tip.value}>
+          <FittedTooltip role="tooltip" id={tooltipId} anchor={tip.value}>
             {withHint}
-          </div>,
+          </FittedTooltip>,
           // Inside a modal dialog the tip joins it, or it would be painted under the dialog's top layer.
           tooltipHost(button.current ?? undefined),
         )}

@@ -1,9 +1,11 @@
 import { TreeDragRow, useTreeDragCleanup } from '../../ui/TreeDragDrop';
+import type { Extension } from '@codemirror/state';
 import { ErrorToast } from '../../ui/ErrorToast';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PanelSearch } from '../../ui/PanelSearch';
 import { isSearching } from '../../lib/searchText';
-import { buildNavigatorIndex, navigatorHighlightWords, searchNavigator } from './navigatorSearch';
+import { buildNavigatorIndex, navigatorHighlightWords, NAVIGATOR_MATCHES_BATCH, searchNavigator } from './navigatorSearch';
+import { useGrowingSlice, type GrowingSlice } from '../../ui/growingSlice';
 import type { NavigatorNode, StructurePageState, StructureProjection, DropLocation, DropTarget } from './structureModel';
 import type { PseudoKind, PseudoNodeIds, StructureTreeContext } from './StructureTree';
 import type { ContextPosition } from './StructureContextMenu';
@@ -24,6 +26,7 @@ import {
 } from './structureModel';
 import CodeEditor from '../../ui/CodeEditor';
 import { NodeList, scrollRowIntoScroller } from './StructureTree';
+import { useTrampolined } from '../../lib/memoPanel';
 import {
   dropReasonText,
   selfRefusal,
@@ -33,17 +36,29 @@ import {
   type NavigatorDragView,
 } from '../../editor/canvasDragSession';
 import { clearDrag } from '../../editor/dragState';
-import { navigatorDropOf, parseNavigatorDrop } from './navigatorDrop';
+import { navigatorDropOf, parseNavigatorDrop, type NavigatorDrop } from './navigatorDrop';
+import { INSERT_DRAG_TYPE, type InsertDragChoice } from '../../editor/insertDragData';
+import type { Drag } from '../../editor/dragState';
 import { dropPlacement, type DropPlacement } from './dropPlacement';
 import { documentOfPath, type PlacementEnvironment, type PlacementInsertable } from '../../editor/placementCheck';
 import { getDrag } from '../../editor/dragState';
 import type { PlacementMessage } from '../../../shared/page/placement';
-import { type LiveValue } from '../../ui/liveValue';
+import { useLiveValue, type LiveValue } from '../../ui/liveValue';
+import { liveContent } from '../../ui/liveContent';
+import { canvasTextDraft } from '../../ui/canvasTextDraft';
+import { isLiveRowId, navigatorLiveTree } from './navigatorLive';
 import { assert } from '../../../shared/core/assert';
+import { templateCodeOwnerOf } from '../../editor/templateCodeRow';
 import { useTranslate, useTranslateRich } from '../../lib/i18n/useTranslate';
+import type { Translator } from '../../lib/i18n/localeContext';
+import { reportActionToast } from '../../ui/errorNotices';
+import { createPortal } from 'react-dom';
 import { PanelHeader } from '../../ui/PanelHeader';
+import { TOOLTIP_DELAY_MS } from '../../ui/delayedTooltip';
 
 interface StructurePanelProps {
+  /** More editor behaviour for the source shown when a page does not parse: the project's code intelligence. */
+  readonly codeExtensions?: Extension | undefined;
   readonly clientMode?: boolean;
   readonly editRootId?: string | undefined;
   readonly onSetDefaults?: (name: string, id: string) => void;
@@ -68,15 +83,24 @@ interface StructurePanelProps {
   readonly selectedPseudo?: PseudoKind | undefined;
   readonly onSelectPseudo?: (id: string, pseudo: PseudoKind) => void;
   readonly liveClassesById?: ReadonlyMap<string, readonly string[]>;
+  /**
+   * Labels that stand in for rows' own, by node id. Given, the tree is a list of named rows rather than a file (the
+   * component canvas's frames), so the file's frontmatter row is left out.
+   */
+  readonly rowLabels?: ReadonlyMap<string, string>;
   readonly revealTick?: number;
   readonly onSelect: (id: string) => void;
   readonly onHoverNode?: (id: string | undefined) => void;
   readonly onHoverPseudo?: (id: string, pseudo: PseudoKind) => void;
   readonly onOpenComponent?: (name: string, id: string) => void;
-  /** A row holding code (frontmatter, <style>, <script>) was double-clicked. */
+  /** A row holding code (frontmatter, <style>, <script>, a loop's Code row) was double-clicked. */
   readonly onOpenCode?: (id: string) => void;
+  /** Draws the Code row inside loops whose callback runs code before its markup; the host must select it by its id. */
+  readonly templateCodeRows?: boolean;
   readonly onChangeLayout: (name: string) => void;
   readonly onDropComponent: (name: string, target: DropLocation) => void;
+  /** Inserts a tile dropped from the Add elements panel; without it the Navigator takes no such drop. */
+  readonly onDropInsert?: (choice: InsertDragChoice, target: DropLocation) => void;
   readonly onMoveNode: (id: string, target: DropLocation) => void;
   readonly onWrapNode?: (id: string, tag: WrapperTag) => void;
   readonly canChangeStructure?: (id: string) => boolean;
@@ -139,7 +163,8 @@ function ParseErrorPage({
   projection,
   onCodeChange,
   onOpenCodePanel,
-}: Pick<StructurePanelProps, 'devLog' | 'onCodeChange' | 'onOpenCodePanel'> & {
+  codeExtensions,
+}: Pick<StructurePanelProps, 'devLog' | 'onCodeChange' | 'onOpenCodePanel' | 'codeExtensions'> & {
   readonly projection: Extract<StructureProjection, { readonly tag: 'parse-error' }>;
 }) {
   const translate = useTranslate();
@@ -159,7 +184,7 @@ function ParseErrorPage({
           recovery={[{ label: translate('structure.error.openCode'), run: onOpenCodePanel }]}
         />
         <div className="code-panel-editor">
-          <CodeEditor language="astro" value={projection.state.source} onChange={onCodeChange} />
+          <CodeEditor language="astro" value={projection.state.source} onChange={onCodeChange} extensions={codeExtensions} />
         </div>
       </div>
     </div>
@@ -170,13 +195,15 @@ type EditableProps = StructurePanelProps & {
   readonly pageState: Extract<StructurePageState, { readonly editable: true }>;
 };
 
-function EditableStructurePanel(props: EditableProps) {
+function EditableStructurePanel(given: EditableProps) {
+  const props = useTypedTree(given);
   const state = useTreeState(props);
   // A drag on the canvas is drawn here too, from the same decision, in the same commit (canvasDragSession.ts).
   const canvasDrag = useSyncExternalStore(subscribeCanvasDrag, navigatorDragView);
   useCanvasDragReveal(state.bodyRef, canvasDrag?.revealId);
   usePublishNavigatorDrop(props.pageState.model.nodes, canvasDrag === undefined ? state.dropTarget : undefined);
-  const treeContext = treeContextOf(props, state, canvasDrag);
+  const translate = useTranslate();
+  const treeContext = treeContextOf(props, state, canvasDrag, translate);
   return (
     // A drag that starts in the tree ends the search first: the drop is a position in the page's own lists, which the filtered copy does not share.
     <div className="panel-section grow navigator" onDragStartCapture={() => state.setQuery('')}>
@@ -187,6 +214,24 @@ function EditableStructurePanel(props: EditableProps) {
       )}
     </div>
   );
+}
+
+// The page as it is being typed (navigatorLive.ts): while an editor holds content the file does not have yet, the
+// rows are the editor's blocks and words, and the highlighted row is the caret's block. Only the tree drawn here
+// changes; the selection the rest of the app works on stays where it was.
+function useTypedTree(given: EditableProps): EditableProps {
+  const content = useLiveValue(liveContent);
+  const draft = useLiveValue(canvasTextDraft);
+  const model = given.pageState.model;
+  const tree = useMemo(() => navigatorLiveTree(model.nodes, { content, draft }, document), [model.nodes, content, draft]);
+  if (tree.nodes === model.nodes && tree.caretId === undefined) {
+    return given;
+  }
+  return {
+    ...given,
+    pageState: { ...given.pageState, model: { ...model, nodes: tree.nodes } },
+    ...(tree.caretId === undefined ? {} : { selectedId: tree.caretId, selectedPseudo: undefined }),
+  };
 }
 
 /** What the Navigator says about the drop in flight (the placement rule): why a place refuses, where it lands instead, or a caution. */
@@ -271,7 +316,7 @@ function useHeaderTooltip(): Pick<TreeState, 'tooltip' | 'showTooltip' | 'hideTo
   const showTooltip = useCallback((event: React.MouseEvent<HTMLButtonElement>): void => {
     const bounds = event.currentTarget.getBoundingClientRect();
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setTooltip({ left: bounds.left + bounds.width / 2, top: bounds.bottom + 8 }), 500);
+    timer.current = setTimeout(() => setTooltip({ left: bounds.left + bounds.width / 2, top: bounds.bottom + 8 }), TOOLTIP_DELAY_MS);
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
   return { tooltip, showTooltip, hideTooltip };
@@ -438,10 +483,17 @@ function revealRow(bodyElement: HTMLDivElement | undefined, selectedId: string, 
   bodyElement.scrollTop += rowBounds.top - bodyBounds.top - (bodyBounds.height - rowBounds.height) / 2;
 }
 
-function treeContextOf(props: EditableProps, state: TreeState, canvasDrag: NavigatorDragView | undefined): StructureTreeContext {
+function treeContextOf(props: EditableProps, state: TreeState, canvasDrag: NavigatorDragView | undefined, translate: Translator): StructureTreeContext {
   // A canvas drag opens the rows its mark sits in for as long as it lasts, without touching what the person
   // opened or closed: when the drag ends the set is empty and every row is as it was.
-  const isCollapsed = (node: NavigatorNode): boolean => (canvasDrag?.expand.has(node.id) === true ? false : collapsedState(node, state.toggled));
+  // A list of named rows (rowLabels) is open until the person closes a row: its rows are regenerated with new ids, and
+  // a default that closed them would fold the list up each time.
+  const isCollapsed = (node: NavigatorNode): boolean =>
+    canvasDrag?.expand.has(node.id) === true
+      ? false
+      : props.rowLabels === undefined
+        ? collapsedState(node, state.toggled)
+        : (state.toggled.get(node.id) ?? false);
   return {
     clientMode: props.clientMode === true,
     selectedId: props.selectedId,
@@ -454,18 +506,20 @@ function treeContextOf(props: EditableProps, state: TreeState, canvasDrag: Navig
     selectedPseudo: props.selectedPseudo,
     ...(props.onSelectPseudo === undefined ? {} : { onSelectPseudo: props.onSelectPseudo }),
     ...(props.liveClassesById === undefined ? {} : { liveClassesById: props.liveClassesById }),
+    ...(props.rowLabels === undefined ? {} : { rowLabels: props.rowLabels }),
     currentLayoutName: props.currentLayoutName,
     dropTarget: canvasDrag === undefined ? state.dropTarget : canvasDrag.navigator,
     setDropTarget: state.setDropTarget,
     movingId: canvasDrag === undefined || canvasDrag.subject.kind === 'new' ? undefined : canvasDrag.subject.id,
     isCollapsed,
     isDndPayload,
-    performDrop: (event, target) => dropOnTree(event, target, props, state),
+    performDrop: (event, target) => dropOnTree(event, target, props, state, translate),
     placementFor: (location) => dropPlacement(props.pageState.model.nodes, getDrag(), location, placementEnvironment(props)),
     noteDrop: (placement) => state.setDropNote((previous) => noteOf(placement, previous)),
     nodeById: (id) => findNavigatorNode(props.pageState.model.nodes, id) ?? undefined,
     onSelect: (id) => {
-      if (canEditNode(props, id)) {
+      // A Code row is editable where its loop is.
+      if (!isLiveRowId(id) && canEditNode(props, templateCodeOwnerOf(id) ?? id)) {
         props.onSelect(id);
         endSearch(props, state, id);
       }
@@ -474,16 +528,22 @@ function treeContextOf(props: EditableProps, state: TreeState, canvasDrag: Navig
     ...(props.onHoverPseudo === undefined ? {} : { onHoverPseudo: props.onHoverPseudo }),
     ...(props.onOpenComponent === undefined ? {} : { onOpenComponent: props.onOpenComponent }),
     ...(props.onOpenCode === undefined ? {} : { onOpenCode: props.onOpenCode }),
+    ...(props.templateCodeRows === undefined ? {} : { templateCodeRows: props.templateCodeRows }),
     toggleCollapse: (node) => {
-      state.setToggled((previous) => new Map(previous).set(node.id, !collapsedState(node, previous)));
+      state.setToggled((previous) =>
+        new Map(previous).set(node.id, !(props.rowLabels === undefined ? collapsedState(node, previous) : (previous.get(node.id) ?? false))),
+      );
     },
     openContextMenu: (left, top, nodeId) => {
-      if (!canEditNode(props, nodeId)) {
+      if (isLiveRowId(nodeId) || !canEditNode(props, nodeId)) {
         return;
       }
       props.onSelect(nodeId);
       state.setContextMenu({ left, top, nodeId });
     },
+    collapsedFrom: state.toggled,
+    expandedFrom: canvasDrag?.expand,
+    editableFrom: props.editRootId === undefined ? undefined : props.pageState.model,
   };
 }
 
@@ -498,10 +558,11 @@ function endSearch(props: EditableProps, state: TreeState, selectedId: string): 
 }
 
 function isDndPayload(event: React.DragEvent<HTMLElement>): boolean {
-  return event.dataTransfer.types.includes('avb/component') || event.dataTransfer.types.includes('avb/node');
+  const types = event.dataTransfer.types;
+  return types.includes('avb/component') || types.includes('avb/node') || types.includes(INSERT_DRAG_TYPE);
 }
 
-function dropOnTree(event: React.DragEvent<HTMLElement>, target: DropLocation, props: EditableProps, state: TreeState): void {
+function dropOnTree(event: React.DragEvent<HTMLElement>, target: DropLocation, props: EditableProps, state: TreeState, translate: Translator): void {
   event.preventDefault();
   event.stopPropagation();
   state.setDropTarget(undefined);
@@ -514,16 +575,23 @@ function dropOnTree(event: React.DragEvent<HTMLElement>, target: DropLocation, p
   }
   // The rule is asked again at the drop, not trusted from the last dragover: a refused place writes nothing,
   // and one with a valid neighbour lands there, as the indicator showed.
-  const drag = drop.kind === 'component' ? ({ kind: 'component', name: drop.name } as const) : ({ kind: 'node', id: drop.id, nodeKind: 'node' } as const);
+  const drag = dragOfDrop(drop);
   const placement = dropPlacement(props.pageState.model.nodes, drag, target, placementEnvironment(props));
   state.setDropNote(undefined);
   if (placement.kind === 'refused') {
     return;
   }
   const landing = placement.kind === 'snap' ? placement.to : target;
+  if (placement.kind === 'snap') {
+    // The drag's tooltip is gone with the drop, so what it said (why, and where it went instead) is a toast.
+    reportActionToast(translate('structure.placement.snappedToast', { reason: translate(placement.reason.messageKey, placement.reason.params) }), 'info', []);
+  }
   switch (drop.kind) {
     case 'component':
       props.onDropComponent(drop.path ?? drop.name, landing);
+      return;
+    case 'insert':
+      props.onDropInsert?.(drop.choice, landing);
       return;
     case 'node':
       if (drop.id === props.editRootId || !canEditNode(props, drop.id)) {
@@ -531,6 +599,22 @@ function dropOnTree(event: React.DragEvent<HTMLElement>, target: DropLocation, p
       }
       props.onMoveNode(drop.id, landing);
       return;
+    default: {
+      const exhaustive: never = drop;
+      return exhaustive;
+    }
+  }
+}
+
+// The drag a drop stands for, as the placement rule reads it: what was dropped, not the last dragover's record.
+function dragOfDrop(drop: NavigatorDrop): Drag {
+  switch (drop.kind) {
+    case 'component':
+      return { kind: 'component', name: drop.name };
+    case 'insert':
+      return { kind: 'insert', choice: drop.choice, label: '' };
+    case 'node':
+      return { kind: 'node', id: drop.id, nodeKind: 'node' };
     default: {
       const exhaustive: never = drop;
       return exhaustive;
@@ -566,16 +650,58 @@ function noteOf(placement: DropPlacement, previous: DropNote | undefined): DropN
   return previous?.tone === next?.tone && previous?.reason.reason === next?.reason.reason ? previous : next;
 }
 
+// The drag's words float at the pointer (position: fixed, in a portal on the body), so they never take room in the tree
+// or the panel. The pointer is tracked straight into the element's style: a drag moves it on every event, and the
+// tree must not re-render for that. Without a pointer yet (a drag that began on the canvas) it sits at the corner.
 function DropNoteChip({ note }: { readonly note: DropNote | undefined }) {
   const translate = useTranslate();
   if (note === undefined) {
     return undefined;
   }
   const reason = translate(note.reason.messageKey, note.reason.params);
-  return (
-    <div className="navigator-drop-note" role="status" data-tone={note.tone}>
-      {note.tone === 'snapped' ? translate('structure.placement.snapped', { reason }) : reason}
-    </div>
+  return <FloatingDropNote tone={note.tone} text={note.tone === 'snapped' ? translate('structure.placement.snapped', { reason }) : reason} />;
+}
+
+const POINTER_OFFSET_PX = 16;
+const lastPointer: { x: number | undefined; y: number | undefined } = { x: undefined, y: undefined };
+
+function placeNote(element: HTMLElement | undefined): void {
+  if (element === undefined || lastPointer.x === undefined || lastPointer.y === undefined) {
+    return;
+  }
+  element.style.left = `${lastPointer.x + POINTER_OFFSET_PX}px`;
+  element.style.top = `${lastPointer.y + POINTER_OFFSET_PX}px`;
+  element.style.bottom = 'auto';
+}
+
+function FloatingDropNote({ tone, text }: { readonly tone: string; readonly text: string }) {
+  const element = useRef<HTMLDivElement | undefined>(undefined);
+  useLayoutEffect(() => {
+    placeNote(element.current);
+    const follow = (event: Event): void => {
+      if ('clientX' in event && 'clientY' in event && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+        if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+          lastPointer.x = event.clientX;
+          lastPointer.y = event.clientY;
+          placeNote(element.current);
+        }
+      }
+    };
+    document.addEventListener('dragover', follow, true);
+    return () => document.removeEventListener('dragover', follow, true);
+  }, []);
+  return createPortal(
+    <div
+      ref={(node) => {
+        element.current = node ?? undefined;
+      }}
+      className="navigator-drop-note"
+      role="status"
+      data-tone={tone}
+    >
+      {text}
+    </div>,
+    document.body,
   );
 }
 
@@ -636,10 +762,16 @@ function NavigatorBody({
   // they catch the pointer only while a drag is over the navigator. Otherwise
   // a click on a row's edge would land on a gap and select nothing.
   const [bodyDrag, setBodyDrag] = useState<BodyDrag>('idle');
-  const search = useNavigatorSearch(nodes, state.query, { idle: canvasDrag === undefined && bodyDrag === 'idle' });
+  const search = useNavigatorSearch(nodes, state.query, { idle: canvasDrag === undefined && bodyDrag === 'idle', rowLabels: props.rowLabels });
+  // The panel body is what scrolls, so it is what the next batch of matches is watched against.
+  const { rootRef } = search;
+  useEffect(() => rootRef(state.bodyRef.current), [rootRef, state.bodyRef]);
   // Searched, the tree is a copy holding the matches, drawn open so no match hides in a folded row; the user's own folds are untouched.
   useClearWhenSelectionHidden(props.selectedId, search, state);
-  const context = search.filtering ? { ...treeContext, isCollapsed: () => false, highlightWords: search.words, searchSnippets: search.snippets } : treeContext;
+  // Rows are memoised on their data (StructureTree.tsx sameRow): their handlers are trampolines to this render's.
+  const context = useTrampolined(
+    search.filtering ? { ...treeContext, isCollapsed: () => false, highlightWords: search.words, searchSnippets: search.snippets } : treeContext,
+  );
   return (
     <div
       className={bodyDrag === 'dragging' ? 'panel-body is-drag-over' : 'panel-body'}
@@ -661,12 +793,12 @@ function NavigatorBody({
       {/* One box as wide as the widest row: every row, and the tinted block under a selected one, fill it, so a
           selected row and its subtree share both edges however long a label runs (styles.css, .structure-tree). */}
       <div className="structure-tree">
-        {!props.clientMode && !props.editRootId && !search.filtering && <FrontmatterRow props={props} />}
+        {!props.clientMode && !props.editRootId && props.rowLabels === undefined && !search.filtering && <FrontmatterRow props={props} />}
         <NodeList nodes={search.filtering ? search.nodes : nodes} parentId={undefined} depth={0} {...context} />
       </div>
       {!props.clientMode && nodes.length === 0 && <EmptyDropTarget props={props} state={state} />}
       {search.filtering && search.nodes.length === 0 && <div className="props-empty">{translate('structure.search.noMatch')}</div>}
-      {search.filtering && search.capped && <div className="props-empty">{translate('structure.search.capped', { count: search.matchCount })}</div>}
+      {search.filtering && search.more && <div ref={search.sentinelRef} aria-hidden="true" />}
       {canvasDrag === undefined ? <DropNoteChip note={state.dropNote} /> : <CanvasDropNote view={canvasDrag} />}
     </div>
   );
@@ -683,6 +815,12 @@ function useClearWhenSelectionHidden(selectedId: string | undefined, search: Nav
     }
     lastSelected.current = selectedId;
     if (search.filtering && selectedId !== undefined && selectedId !== 'frontmatter' && findNavigatorNode(search.nodes, selectedId) === undefined) {
+      // A match further down than the rows drawn is not hidden by the filter: the list draws up to it.
+      const at = search.matchIds.indexOf(selectedId);
+      if (at >= 0) {
+        search.reveal(at + 1);
+        return;
+      }
       state.setQuery('');
       state.setSearchRevealTick((tick) => tick + 1);
     }
@@ -695,25 +833,44 @@ interface NavigatorSearch {
   readonly nodes: readonly NavigatorNode[];
   readonly words: readonly string[];
   readonly matchCount: number;
-  readonly capped: boolean;
+  readonly matchIds: readonly string[];
+  /** Whether matches are left to draw, so the sentinel goes after the last row. */
+  readonly more: boolean;
+  readonly rootRef: GrowingSlice['rootRef'];
+  readonly sentinelRef: GrowingSlice['sentinelRef'];
+  readonly reveal: GrowingSlice['reveal'];
   readonly snippets: ReadonlyMap<string, string>;
 }
 
 // The index is built once per tree and only once a query exists; each keystroke is then one walk of it.
 const NO_SNIPPETS: ReadonlyMap<string, string> = new Map();
 
-function useNavigatorSearch(nodes: readonly NavigatorNode[], query: string, { idle }: { readonly idle: boolean }): NavigatorSearch {
+function useNavigatorSearch(
+  nodes: readonly NavigatorNode[],
+  query: string,
+  { idle, rowLabels }: { readonly idle: boolean; readonly rowLabels: ReadonlyMap<string, string> | undefined },
+): NavigatorSearch {
   const searching = isSearching(query);
-  const index = useMemo(() => (searching ? buildNavigatorIndex(nodes) : undefined), [nodes, searching]);
+  const index = useMemo(() => (searching ? buildNavigatorIndex(nodes, rowLabels) : undefined), [nodes, rowLabels, searching]);
   const filtering = searching && idle;
-  const result = useMemo(() => (filtering && index !== undefined ? searchNavigator(nodes, index, query) : undefined), [filtering, index, nodes, query]);
+  // Every match is found first, drawing none of them; the rows drawn are then the first batches of those.
+  const found = useMemo(() => (filtering && index !== undefined ? searchNavigator(nodes, index, query, 0) : undefined), [filtering, index, nodes, query]);
+  const slice = useGrowingSlice(query, found?.matchCount ?? 0, NAVIGATOR_MATCHES_BATCH);
+  const result = useMemo(
+    () => (filtering && index !== undefined ? searchNavigator(nodes, index, query, slice.shown) : undefined),
+    [filtering, index, nodes, query, slice.shown],
+  );
   const words = useMemo(() => navigatorHighlightWords(query), [query]);
   return {
     filtering: filtering && result !== undefined,
     nodes: result?.nodes ?? [],
     words,
     matchCount: result?.matchCount ?? 0,
-    capped: result?.capped ?? false,
+    matchIds: found?.matchIds ?? [],
+    more: slice.more,
+    rootRef: slice.rootRef,
+    sentinelRef: slice.sentinelRef,
+    reveal: slice.reveal,
     snippets: result?.snippets ?? NO_SNIPPETS,
   };
 }
@@ -726,11 +883,7 @@ function CanvasDropNote({ view }: { readonly view: NavigatorDragView }) {
   if (text === undefined) {
     return undefined;
   }
-  return (
-    <div className="navigator-drop-note" role="status" data-tone={view.verdict.kind === 'refused' ? 'refused' : 'warning'}>
-      {text}
-    </div>
-  );
+  return <FloatingDropNote tone={view.verdict.kind === 'refused' ? 'refused' : 'warning'} text={text} />;
 }
 
 // A drag over the Navigator tells the canvas where its mark is, so the canvas draws the same line
@@ -762,7 +915,7 @@ function FrontmatterRow({ props }: { readonly props: EditableProps }) {
   return (
     <div
       className={`structure-node frontmatter-node ${selectedClass}`}
-      style={{ paddingLeft: 6 }}
+      style={{ paddingInlineStart: 6 }}
       onClick={() => props.onSelect('frontmatter')}
       onDoubleClick={() => props.onOpenCode?.('frontmatter')}
     >
@@ -786,7 +939,7 @@ function EmptyDropTarget({ props, state }: { readonly props: EditableProps; read
         active,
         accepts: isDndPayload,
         enter: () => state.setDropTarget({ kind: 'gap', ...location }),
-        drop: (event) => dropOnTree(event, location, props, state),
+        drop: (event) => dropOnTree(event, location, props, state, translate),
       }}
     >
       {translate('structure.dragHere')}

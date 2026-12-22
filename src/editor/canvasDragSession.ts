@@ -9,15 +9,18 @@
 // One window drags one thing at a time, so a module-level slot is enough (as src/editor/dragState.ts holds the
 // native drag). `undefined` means no canvas drag is under way.
 
-import { assert } from '../../shared/core/assert';
 import type { PlacementMessage } from '../../shared/page/placement';
 import type { DropDecision, DropGuide, DropPoint, DropRect } from './canvasDrop';
 import type { Translator } from '../../shared/properties/i18n/messageRef';
+import type { InsertDragChoice } from './insertDragData';
 
-/** What is moving, for the chip that says so: an element, a component instance, a loop, text, or a new component from the palette. */
+/**
+ * What is moving, for the chip that says so: an element, a component instance, a loop, text, or something new.
+ * A new one is a component from the palette, or, with `choice`, a tile from the Add elements panel.
+ */
 export type CanvasDragSubject =
   | { readonly kind: 'element' | 'component' | 'loop' | 'text'; readonly id: string; readonly label: string }
-  | { readonly kind: 'new'; readonly label: string; readonly path?: string };
+  | { readonly kind: 'new'; readonly label: string; readonly path?: string; readonly choice?: InsertDragChoice };
 
 /** What the drop will do where the pointer is. */
 export type CanvasDropVerdict =
@@ -73,7 +76,6 @@ export interface CanvasDragView {
 let current: CanvasDragView | undefined;
 const listeners = new Set<() => void>();
 // One subscriber per mounted picture: the canvas overlay and the Navigator, a handful at most.
-const LISTENERS_MAX = 64;
 
 export function canvasDragView(): CanvasDragView | undefined {
   return current;
@@ -173,7 +175,6 @@ export function publishNavigatorDrop(next: NavigatorDropShown | undefined): void
 }
 
 export function subscribeCanvasDrag(listener: () => void): () => void {
-  assert(listeners.size < LISTENERS_MAX, 'subscribeCanvasDrag: subscribers stay inside their bound');
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

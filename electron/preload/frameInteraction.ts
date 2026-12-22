@@ -1,4 +1,5 @@
 import { assert } from '../../shared/core/assert';
+import { canvasPressStaysClick, pressedCanvasBox } from './frameCanvasPress';
 import { isCanvasSitePage, type CanvasInteraction, type CanvasSitePages } from '../../shared/properties/canvasInteraction';
 
 // The canvas pointer in two modes. Both select: hover outlines, click to select,
@@ -8,7 +9,7 @@ import { isCanvasSitePage, type CanvasInteraction, type CanvasSitePages } from '
 
 let canvas = location.hash.includes('avb-design');
 let mode: CanvasInteraction = 'select';
-let gesture: { readonly x: number; readonly y: number; dragged: boolean } | undefined;
+let gesture: { readonly x: number; readonly y: number; readonly onBox: boolean; dragged: boolean } | undefined;
 const DRAG_DISTANCE_PX = 6;
 // A link click waits this long for a second click before it navigates, so a
 // double-click on the link's words still opens them for editing instead of
@@ -414,6 +415,13 @@ export function canvasLinkDestination(
   if (destination.protocol === SCRIPT_PROTOCOL) {
     return { kind: 'page' }; // Runs the page's script; it navigates nothing.
   }
+  // A data: or vbscript: link could put a document of the link's own making in the canvas: it does nothing.
+  if (destination.protocol === 'data:') {
+    return { kind: 'none' };
+  }
+  if (destination.protocol === 'vbscript:') {
+    return { kind: 'none' };
+  }
   const web = destination.protocol === 'http:' || destination.protocol === 'https:';
   if (web) {
     const sameFrame = !options.newContext && ['', '_self'].includes(link.target.trim().toLowerCase());
@@ -529,14 +537,14 @@ export function trackCanvasGesture(): void {
   window.addEventListener(
     'pointerdown',
     (event) => {
-      gesture = event.button === 0 ? { x: event.clientX, y: event.clientY, dragged: false } : undefined;
+      gesture = event.button === 0 ? { x: event.clientX, y: event.clientY, onBox: pressedCanvasBox(event.target), dragged: false } : undefined;
     },
     true,
   );
   window.addEventListener(
     'pointermove',
     (event) => {
-      if (gesture) {
+      if (gesture && !canvasPressStaysClick(gesture, document.documentElement)) {
         if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) >= DRAG_DISTANCE_PX) {
           gesture.dragged = true;
         }
